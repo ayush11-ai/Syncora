@@ -10,8 +10,9 @@ const workspaceSchema = new mongoose.Schema(
     },
     title: {
       type: String,
-      default: "Untitled Workspace",
+      default: "Untitled Project",
       trim: true,
+      maxlength: 80,
     },
     html: {
       type: String,
@@ -29,6 +30,10 @@ const workspaceSchema = new mongoose.Schema(
       type: String,
       enum: ["stack-left", "row-top", "grid-2x2", "full-preview"],
       default: "stack-left",
+    },
+    isPublic: {
+      type: Boolean,
+      default: false,
     },
   },
   { timestamps: true }
