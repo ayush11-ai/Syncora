@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import "bootstrap/dist/css/bootstrap.min.css";
 import "./App.css";
 import AuthScreen from "./components/AuthScreen";
 import EditorCard from "./components/EditorCard";
@@ -12,6 +11,7 @@ import {
   type LayoutMode,
   type UserProfile,
 } from "./utils/constants";
+import { fetchWorkspace, saveWorkspace } from "./utils/workspaceApi";
 
 const DEFAULT_CODE: Record<Lang, string> = {
   html: DEFAULT_HTML,
@@ -41,12 +41,19 @@ export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem("syncora_token"));
   const [user, setUser] = useState<UserProfile | null>(() => {
     const saved = localStorage.getItem("syncora_user");
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    try {
+      return JSON.parse(saved);
+    } catch {
+      localStorage.removeItem("syncora_user");
+      return null;
+    }
   });
 
   const [code, setCode] = useState<Record<Lang, string>>(DEFAULT_CODE);
   const [srcDoc, setSrcDoc] = useState(() => buildDocument(DEFAULT_CODE));
   const [layout, setLayout] = useState<LayoutMode>("stack-left");
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(40);
   const [quadRowRatio, setQuadRowRatio] = useState(50);
@@ -69,6 +76,9 @@ export default function App() {
     localStorage.removeItem("syncora_user");
     setToken(null);
     setUser(null);
+    setCode(DEFAULT_CODE);
+    setSrcDoc(buildDocument(DEFAULT_CODE));
+    setSaveStatus("idle");
   };
 
   const run = useCallback(() => setSrcDoc(buildDocument(code)), [code]);
@@ -76,7 +86,51 @@ export default function App() {
   const resetCode = () => {
     setCode(DEFAULT_CODE);
     setSrcDoc(buildDocument(DEFAULT_CODE));
+    setSaveStatus("idle");
   };
+
+  const handleSave = async () => {
+    if (!token || saveStatus === "saving") return;
+    setSaveStatus("saving");
+    try {
+      await saveWorkspace(token, {
+        html: code.html,
+        css: code.css,
+        javascript: code.javascript,
+        layout,
+      });
+      setSaveStatus("saved");
+    } catch {
+      setSaveStatus("error");
+    }
+  };
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+
+    fetchWorkspace(token)
+      .then((ws) => {
+        if (!active || !ws) return;
+        const nextCode: Record<Lang, string> = {
+          html: ws.html ?? DEFAULT_HTML,
+          css: ws.css ?? DEFAULT_CSS,
+          javascript: ws.javascript ?? DEFAULT_JS,
+        };
+        setCode(nextCode);
+        setSrcDoc(buildDocument(nextCode));
+        if (ws.layout && LAYOUTS.includes(ws.layout)) {
+          setLayout(ws.layout);
+        }
+      })
+      .catch(() => {
+        if (active) setSaveStatus("error");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -170,7 +224,10 @@ export default function App() {
       <EditorCard
         config={cfg}
         value={code[cfg.id]}
-        onChange={(v) => setCode((prev) => ({ ...prev, [cfg.id]: v }))}
+        onChange={(v) => {
+          setCode((prev) => ({ ...prev, [cfg.id]: v }));
+          if (saveStatus !== "idle") setSaveStatus("idle");
+        }}
         onExpand={() => expandBox(idx)}
         onMinimize={() => minimizeBox(idx)}
       />
@@ -194,6 +251,14 @@ export default function App() {
   }
 
   const isRowTop = layout === "row-top";
+  const saveLabel =
+    saveStatus === "saving"
+      ? "Saving..."
+      : saveStatus === "saved"
+        ? "Saved"
+        : saveStatus === "error"
+          ? "Retry Save"
+          : "Save";
 
   return (
     <div className={`app ${dragging ? "no-select" : ""}`}>
@@ -226,6 +291,7 @@ export default function App() {
                       onClick={() => {
                         setLayout(m);
                         setViewMenuOpen(false);
+                        if (saveStatus !== "idle") setSaveStatus("idle");
                       }}
                     >
                       {m.replace("-", " ").toUpperCase()}
@@ -243,6 +309,9 @@ export default function App() {
             <span className="shortcut">{IS_MAC ? "⌘" : "Ctrl"} + Enter</span>
             <button className="tool-btn" onClick={resetCode} title="Reset code to default">
               Reset
+            </button>
+            <button className="tool-btn" onClick={handleSave} disabled={saveStatus === "saving"}>
+              {saveLabel}
             </button>
           </div>
 
