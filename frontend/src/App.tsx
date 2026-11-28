@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 import AuthScreen from "./components/AuthScreen";
+import Dashboard from "./components/Dashboard";
 import EditorCard from "./components/EditorCard";
 import {
   EDITORS,
@@ -11,7 +12,7 @@ import {
   type LayoutMode,
   type UserProfile,
 } from "./utils/constants";
-import { fetchWorkspace, saveWorkspace } from "./utils/workspaceApi";
+import { getProject, updateProject } from "./utils/workspaceApi";
 
 const DEFAULT_CODE: Record<Lang, string> = {
   html: DEFAULT_HTML,
@@ -50,6 +51,13 @@ export default function App() {
     }
   });
 
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(() =>
+    localStorage.getItem("syncora_active_project")
+  );
+  const [projectTitle, setProjectTitle] = useState("Untitled Project");
+  const [isPublic, setIsPublic] = useState(false);
+  const [isOwner, setIsOwner] = useState(true);
+
   const [code, setCode] = useState<Record<Lang, string>>(DEFAULT_CODE);
   const [srcDoc, setSrcDoc] = useState(() => buildDocument(DEFAULT_CODE));
   const [layout, setLayout] = useState<LayoutMode>("stack-left");
@@ -71,11 +79,25 @@ export default function App() {
     setUser(userProfile);
   };
 
+  const handleOpenProject = (projectId: string) => {
+    localStorage.setItem("syncora_active_project", projectId);
+    setActiveProjectId(projectId);
+    setSaveStatus("idle");
+  };
+
+  const handleBackToDashboard = () => {
+    localStorage.removeItem("syncora_active_project");
+    setActiveProjectId(null);
+    setSaveStatus("idle");
+  };
+
   const handleSignOut = () => {
     localStorage.removeItem("syncora_token");
     localStorage.removeItem("syncora_user");
+    localStorage.removeItem("syncora_active_project");
     setToken(null);
     setUser(null);
+    setActiveProjectId(null);
     setCode(DEFAULT_CODE);
     setSrcDoc(buildDocument(DEFAULT_CODE));
     setSaveStatus("idle");
@@ -90,14 +112,16 @@ export default function App() {
   };
 
   const handleSave = async () => {
-    if (!token || saveStatus === "saving") return;
+    if (!token || !activeProjectId || !isOwner || saveStatus === "saving") return;
     setSaveStatus("saving");
     try {
-      await saveWorkspace(token, {
+      await updateProject(token, activeProjectId, {
+        title: projectTitle,
         html: code.html,
         css: code.css,
         javascript: code.javascript,
         layout,
+        isPublic,
       });
       setSaveStatus("saved");
     } catch {
@@ -106,31 +130,34 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || !activeProjectId) return;
     let active = true;
 
-    fetchWorkspace(token)
-      .then((ws) => {
-        if (!active || !ws) return;
+    getProject(token, activeProjectId)
+      .then(({ workspace, isOwner: ownerFlag }) => {
+        if (!active) return;
         const nextCode: Record<Lang, string> = {
-          html: ws.html ?? DEFAULT_HTML,
-          css: ws.css ?? DEFAULT_CSS,
-          javascript: ws.javascript ?? DEFAULT_JS,
+          html: workspace.html ?? DEFAULT_HTML,
+          css: workspace.css ?? DEFAULT_CSS,
+          javascript: workspace.javascript ?? DEFAULT_JS,
         };
+        setProjectTitle(workspace.title || "Untitled Project");
+        setIsPublic(Boolean(workspace.isPublic));
+        setIsOwner(ownerFlag);
         setCode(nextCode);
         setSrcDoc(buildDocument(nextCode));
-        if (ws.layout && LAYOUTS.includes(ws.layout)) {
-          setLayout(ws.layout);
+        if (workspace.layout && LAYOUTS.includes(workspace.layout)) {
+          setLayout(workspace.layout);
         }
       })
       .catch(() => {
-        if (active) setSaveStatus("error");
+        if (active) handleBackToDashboard();
       });
 
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, activeProjectId]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -250,6 +277,17 @@ export default function App() {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
+  if (!activeProjectId) {
+    return (
+      <Dashboard
+        token={token}
+        user={user}
+        onOpenProject={handleOpenProject}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
   const isRowTop = layout === "row-top";
   const saveLabel =
     saveStatus === "saving"
@@ -263,16 +301,19 @@ export default function App() {
   return (
     <div className={`app ${dragging ? "no-select" : ""}`}>
       <nav className="topnav">
-        <div className="d-flex align-items-center gap-4">
+        <div className="d-flex align-items-center gap-3">
+          <button className="tool-btn" onClick={handleBackToDashboard} title="Back to Projects">
+            ← Projects
+          </button>
           <div className="brand-group d-flex align-items-center gap-2">
             <svg className="nav-logo" viewBox="0 0 24 24" width="22" height="22">
               <rect width="24" height="24" rx="4" fill="#fafafa" />
               <path d="M8.5 7.5 3.5 12l5 4.5M15.5 7.5l5 4.5-5 4.5" stroke="#09090b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
               <path d="m13.5 4.5-5 8h5l-3 7 6-9h-5l2-6z" fill="#09090b" />
             </svg>
-            <span className="brand">Syncora</span>
+            <span className="brand">{projectTitle}</span>
           </div>
-          {user && <span className="user-chip">{user.email}</span>}
+          <span className="user-chip">{isPublic ? "Public" : "Private"}</span>
         </div>
 
         <div className="d-flex align-items-center gap-3">
@@ -310,9 +351,11 @@ export default function App() {
             <button className="tool-btn" onClick={resetCode} title="Reset code to default">
               Reset
             </button>
-            <button className="tool-btn" onClick={handleSave} disabled={saveStatus === "saving"}>
-              {saveLabel}
-            </button>
+            {isOwner && (
+              <button className="tool-btn" onClick={handleSave} disabled={saveStatus === "saving"}>
+                {saveLabel}
+              </button>
+            )}
           </div>
 
           <button className="run-btn" onClick={run}>
