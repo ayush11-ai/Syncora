@@ -5,7 +5,6 @@ const auth = require("../middleware/auth");
 
 const router = express.Router();
 
-// List all projects belonging to the logged-in user
 router.get("/", auth, async (req, res) => {
   try {
     const workspaces = await Workspace.find({ userId: req.userId })
@@ -17,7 +16,6 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-// Create a new project
 router.post("/", auth, async (req, res) => {
   try {
     const { title, html, css, javascript, layout, isPublic } = req.body;
@@ -36,7 +34,6 @@ router.post("/", auth, async (req, res) => {
   }
 });
 
-// Load a single project (owner OR public)
 router.get("/:id", auth, async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ message: "Invalid project ID" });
@@ -59,7 +56,6 @@ router.get("/:id", auth, async (req, res) => {
   }
 });
 
-// Update project code, title, layout, or visibility (owner only)
 router.put("/:id", auth, async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ message: "Invalid project ID" });
@@ -91,7 +87,7 @@ router.put("/:id", auth, async (req, res) => {
   }
 });
 
-// Delete a project (owner only)
+
 router.delete("/:id", auth, async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ message: "Invalid project ID" });

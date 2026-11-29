@@ -243,7 +243,7 @@
 .topnav {
   height: 52px;
   padding: 0 24px;
-  background: var(--surface);
+  background: #151515;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -665,7 +665,7 @@
 }
 
 .project-card {
-  background: var(--surface);
+  background: #151515;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 18px;
