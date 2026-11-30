@@ -3,6 +3,7 @@ import "./App.css";
 import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
 import EditorCard from "./components/EditorCard";
+import { useCollabRoom } from "./hooks/useCollabRoom";
 import {
   EDITORS,
   DEFAULT_HTML,
@@ -51,12 +52,14 @@ export default function App() {
     }
   });
 
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(() =>
-    localStorage.getItem("syncora_active_project")
-  );
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get("room");
+    return fromUrl || localStorage.getItem("syncora_active_project");
+  });
   const [projectTitle, setProjectTitle] = useState("Untitled Project");
   const [isPublic, setIsPublic] = useState(false);
   const [isOwner, setIsOwner] = useState(true);
+  const [copied, setCopied] = useState(false);
 
   const [code, setCode] = useState<Record<Lang, string>>(DEFAULT_CODE);
   const [srcDoc, setSrcDoc] = useState(() => buildDocument(DEFAULT_CODE));
@@ -71,6 +74,17 @@ export default function App() {
   const workRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const dropRef = useRef<HTMLDivElement>(null);
+
+  const handleRemoteCodeChange = useCallback((lang: Lang, value: string) => {
+    setCode((prev) => (prev[lang] === value ? prev : { ...prev, [lang]: value }));
+  }, []);
+
+  const { doc, provider, status, peers } = useCollabRoom(
+    activeProjectId,
+    token,
+    user,
+    handleRemoteCodeChange
+  );
 
   const handleAuthenticated = (newToken: string, userProfile: UserProfile) => {
     localStorage.setItem("syncora_token", newToken);
@@ -87,6 +101,7 @@ export default function App() {
 
   const handleBackToDashboard = () => {
     localStorage.removeItem("syncora_active_project");
+    window.history.replaceState({}, "", window.location.pathname);
     setActiveProjectId(null);
     setSaveStatus("idle");
   };
@@ -95,6 +110,7 @@ export default function App() {
     localStorage.removeItem("syncora_token");
     localStorage.removeItem("syncora_user");
     localStorage.removeItem("syncora_active_project");
+    window.history.replaceState({}, "", window.location.pathname);
     setToken(null);
     setUser(null);
     setActiveProjectId(null);
@@ -103,9 +119,25 @@ export default function App() {
     setSaveStatus("idle");
   };
 
+  const handleCopyRoomLink = () => {
+    if (!activeProjectId) return;
+    navigator.clipboard.writeText(`${window.location.origin}?room=${activeProjectId}`);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
   const run = useCallback(() => setSrcDoc(buildDocument(code)), [code]);
 
   const resetCode = () => {
+    if (doc) {
+      doc.transact(() => {
+        (["html", "css", "javascript"] as Lang[]).forEach((lang) => {
+          const yText = doc.getText(lang);
+          yText.delete(0, yText.length);
+          yText.insert(0, DEFAULT_CODE[lang]);
+        });
+      });
+    }
     setCode(DEFAULT_CODE);
     setSrcDoc(buildDocument(DEFAULT_CODE));
     setSaveStatus("idle");
@@ -251,6 +283,8 @@ export default function App() {
       <EditorCard
         config={cfg}
         value={code[cfg.id]}
+        yText={doc?.getText(cfg.id)}
+        awareness={provider?.awareness}
         onChange={(v) => {
           setCode((prev) => ({ ...prev, [cfg.id]: v }));
           if (saveStatus !== "idle") setSaveStatus("idle");
@@ -314,9 +348,17 @@ export default function App() {
             <span className="brand">{projectTitle}</span>
           </div>
           <span className="user-chip">{isPublic ? "Public" : "Private"}</span>
+          <span className={`sync-pill ${status}`}>
+            <span className="sync-dot" />
+            {status === "connected" ? `${peers.length} live` : "Reconnecting..."}
+          </span>
         </div>
 
         <div className="d-flex align-items-center gap-3">
+          <button className="tool-btn" onClick={handleCopyRoomLink} title="Copy shareable room link">
+            {copied ? "Link Copied ✓" : "Share"}
+          </button>
+
           <div className="position-relative" ref={dropRef}>
             <button className="tool-btn" onClick={() => setViewMenuOpen((v) => !v)}>
               Change View

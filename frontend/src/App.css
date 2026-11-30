@@ -845,3 +845,43 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+/* Collaboration Status & Remote Cursors */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  padding: 3px 10px;
+  border-radius: 999px;
+}
+
+.sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #eab308;
+}
+
+.sync-pill.connected .sync-dot {
+  background: #22c55e;
+}
+
+.sync-pill.disconnected .sync-dot {
+  background: #ef4444;
+}
+
+.yRemoteSelection {
+  background-color: rgba(56, 189, 248, 0.25);
+}
+
+.yRemoteSelectionHead {
+  position: absolute;
+  border-left: 2px solid #38bdf8;
+  border-top: 2px solid #38bdf8;
+  height: 100%;
+  box-sizing: border-box;
+}
