@@ -4,6 +4,7 @@ const Workspace = require("../models/Workspace");
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
+const PERSIST_DEBOUNCE_MS = 1500;
 
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -11,6 +12,13 @@ function send(ws, payload) {
       if (err) ws.terminate();
     });
   }
+}
+
+function toUint8Array(val) {
+  if (!val) return null;
+  if (Buffer.isBuffer(val)) return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+  if (val._bsontype === "Binary" && val.buffer) return new Uint8Array(val.buffer);
+  return null;
 }
 
 async function attachCollabServer(httpServer) {
@@ -25,18 +33,43 @@ async function attachCollabServer(httpServer) {
   const wss = new WebSocketServer({ noServer: true });
   const rooms = new Map();
 
+  async function persistRoom(roomId, doc) {
+    try {
+      await Workspace.findByIdAndUpdate(roomId, {
+        yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)),
+        html: doc.getText("html").toString(),
+        css: doc.getText("css").toString(),
+        javascript: doc.getText("javascript").toString(),
+      });
+    } catch (err) {
+      console.error("Failed to persist Yjs room:", err.message);
+    }
+  }
+
+  function schedulePersist(roomId, room) {
+    clearTimeout(room.saveTimer);
+    room.saveTimer = setTimeout(() => persistRoom(roomId, room.doc), PERSIST_DEBOUNCE_MS);
+  }
+
   function getOrCreateRoom(roomId, workspace) {
     if (rooms.has(roomId)) return rooms.get(roomId);
 
     const doc = new Y.Doc();
-    doc.transact(() => {
-      if (workspace.html) doc.getText("html").insert(0, workspace.html);
-      if (workspace.css) doc.getText("css").insert(0, workspace.css);
-      if (workspace.javascript) doc.getText("javascript").insert(0, workspace.javascript);
-    });
+    const savedState = toUint8Array(workspace.yjsState);
+
+    if (savedState && savedState.length > 0) {
+      Y.applyUpdate(doc, savedState);
+    } else {
+      doc.transact(() => {
+        if (workspace.html) doc.getText("html").insert(0, workspace.html);
+        if (workspace.css) doc.getText("css").insert(0, workspace.css);
+        if (workspace.javascript) doc.getText("javascript").insert(0, workspace.javascript);
+      });
+      persistRoom(roomId, doc);
+    }
 
     const awareness = new awarenessProtocol.Awareness(doc);
-    const room = { doc, awareness, conns: new Map() };
+    const room = { doc, awareness, conns: new Map(), saveTimer: null };
 
     doc.on("update", (update, origin) => {
       const encoder = encoding.createEncoder();
@@ -47,6 +80,8 @@ async function attachCollabServer(httpServer) {
       room.conns.forEach((_, client) => {
         if (client !== origin) send(client, message);
       });
+
+      schedulePersist(roomId, room);
     });
 
     awareness.on("update", ({ added, updated, removed }, origin) => {
@@ -79,9 +114,14 @@ async function attachCollabServer(httpServer) {
       awarenessProtocol.removeAwarenessStates(room.awareness, Array.from(controlled), null);
     }
     if (room.conns.size === 0) {
-      room.awareness.destroy();
-      room.doc.destroy();
-      rooms.delete(roomId);
+      clearTimeout(room.saveTimer);
+      persistRoom(roomId, room.doc).finally(() => {
+        if (room.conns.size === 0) {
+          room.awareness.destroy();
+          room.doc.destroy();
+          rooms.delete(roomId);
+        }
+      });
     }
   }
 

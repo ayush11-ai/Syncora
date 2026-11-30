@@ -26,6 +26,10 @@ const workspaceSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    yjsState: {
+      type: Buffer,
+      default: null,
+    },
     layout: {
       type: String,
       enum: ["stack-left", "row-top", "grid-2x2", "full-preview"],
