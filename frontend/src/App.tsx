@@ -4,6 +4,8 @@ import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
 import EditorCard from "./components/EditorCard";
 import { useCollabRoom } from "./hooks/useCollabRoom";
+import { usePeerPresence } from "./hooks/usePeerPresence";
+import { CollaboratorsMenu } from "./components/CollaboratorsMenu";
 import {
   EDITORS,
   DEFAULT_HTML,
