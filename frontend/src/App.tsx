@@ -3,9 +3,9 @@ import "./App.css";
 import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
 import EditorCard from "./components/EditorCard";
+import { CollaboratorsMenu } from "./components/CollaboratorsMenu";
 import { useCollabRoom } from "./hooks/useCollabRoom";
 import { usePeerPresence } from "./hooks/usePeerPresence";
-import { CollaboratorsMenu } from "./components/CollaboratorsMenu";
 import {
   EDITORS,
   DEFAULT_HTML,
@@ -17,6 +17,9 @@ import {
 } from "./utils/constants";
 import { getProject, updateProject } from "./utils/workspaceApi";
 
+type Weights = [number, number, number];
+type SaveStatus = "idle" | "saving" | "saved" | "error";
+
 const DEFAULT_CODE: Record<Lang, string> = {
   html: DEFAULT_HTML,
   css: DEFAULT_CSS,
@@ -24,8 +27,25 @@ const DEFAULT_CODE: Record<Lang, string> = {
 };
 
 const LAYOUTS: LayoutMode[] = ["stack-left", "row-top", "grid-2x2", "full-preview"];
-const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+const SAVE_LABELS: Record<SaveStatus, string> = {
+  idle: "Save",
+  saving: "Saving...",
+  saved: "Saved",
+  error: "Retry Save",
+};
+
+const IS_MAC = /Mac/i.test(navigator.platform);
 const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
+
+function getStoredUser(): UserProfile | null {
+  try {
+    const raw = localStorage.getItem("syncora_user");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    localStorage.removeItem("syncora_user");
+    return null;
+  }
+}
 
 function buildDocument({ html, css, javascript }: Record<Lang, string>): string {
   const safeJs = javascript.replace(/<\/script/gi, "<\\/script");
@@ -34,112 +54,92 @@ function buildDocument({ html, css, javascript }: Record<Lang, string>): string 
 <head><style>${css}</style></head>
 <body>
 ${html}
-<script>
-try { ${safeJs} } catch (err) { console.error(err); }
-</script>
+<script>try { ${safeJs} } catch (err) { console.error(err); }</script>
 </body>
 </html>`;
 }
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem("syncora_token"));
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem("syncora_user");
-    if (!saved) return null;
-    try {
-      return JSON.parse(saved);
-    } catch {
-      localStorage.removeItem("syncora_user");
-      return null;
-    }
-  });
+  const [token, setToken] = useState(() => localStorage.getItem("syncora_token"));
+  const [user, setUser] = useState<UserProfile | null>(getStoredUser);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(
+    () => new URLSearchParams(window.location.search).get("room") || localStorage.getItem("syncora_active_project")
+  );
 
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
-    const fromUrl = new URLSearchParams(window.location.search).get("room");
-    return fromUrl || localStorage.getItem("syncora_active_project");
-  });
   const [projectTitle, setProjectTitle] = useState("Untitled Project");
   const [isPublic, setIsPublic] = useState(false);
   const [isOwner, setIsOwner] = useState(true);
   const [copied, setCopied] = useState(false);
 
-  const [code, setCode] = useState<Record<Lang, string>>(DEFAULT_CODE);
+  const [code, setCode] = useState(DEFAULT_CODE);
   const [srcDoc, setSrcDoc] = useState(() => buildDocument(DEFAULT_CODE));
   const [layout, setLayout] = useState<LayoutMode>("stack-left");
-  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+
   const [splitRatio, setSplitRatio] = useState(40);
   const [quadRowRatio, setQuadRowRatio] = useState(50);
-  const [weights, setWeights] = useState<[number, number, number]>([33.33, 33.33, 33.34]);
+  const [weights, setWeights] = useState<Weights>([33.33, 33.33, 33.34]);
   const [dragging, setDragging] = useState(false);
 
   const workRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const dropRef = useRef<HTMLDivElement>(null);
 
-  const handleRemoteCodeChange = useCallback((lang: Lang, value: string) => {
+  const onRemoteCode = useCallback((lang: Lang, value: string) => {
     setCode((prev) => (prev[lang] === value ? prev : { ...prev, [lang]: value }));
   }, []);
 
-  const { doc, provider, status, peers } = useCollabRoom(
-    activeProjectId,
-    token,
-    user,
-    handleRemoteCodeChange
-  );
+  const { doc, provider, status } = useCollabRoom(activeProjectId, token, user, onRemoteCode);
+  const peers = usePeerPresence(provider?.awareness, user?.email?.split("@")[0]);
 
-  const handleAuthenticated = (newToken: string, userProfile: UserProfile) => {
-    localStorage.setItem("syncora_token", newToken);
-    localStorage.setItem("syncora_user", JSON.stringify(userProfile));
-    setToken(newToken);
-    setUser(userProfile);
-  };
-
-  const handleOpenProject = (projectId: string) => {
-    localStorage.setItem("syncora_active_project", projectId);
-    setActiveProjectId(projectId);
-    setSaveStatus("idle");
-  };
-
-  const handleBackToDashboard = () => {
+  const clearActiveRoom = () => {
     localStorage.removeItem("syncora_active_project");
     window.history.replaceState({}, "", window.location.pathname);
     setActiveProjectId(null);
+    setSaveStatus("idle");
+  };
+
+  const handleAuth = (newToken: string, profile: UserProfile) => {
+    localStorage.setItem("syncora_token", newToken);
+    localStorage.setItem("syncora_user", JSON.stringify(profile));
+    setToken(newToken);
+    setUser(profile);
+  };
+
+  const handleOpenProject = (id: string) => {
+    localStorage.setItem("syncora_active_project", id);
+    setActiveProjectId(id);
     setSaveStatus("idle");
   };
 
   const handleSignOut = () => {
     localStorage.removeItem("syncora_token");
     localStorage.removeItem("syncora_user");
-    localStorage.removeItem("syncora_active_project");
-    window.history.replaceState({}, "", window.location.pathname);
+    clearActiveRoom();
     setToken(null);
     setUser(null);
-    setActiveProjectId(null);
     setCode(DEFAULT_CODE);
     setSrcDoc(buildDocument(DEFAULT_CODE));
-    setSaveStatus("idle");
   };
 
-  const handleCopyRoomLink = () => {
+  const handleCopyLink = () => {
     if (!activeProjectId) return;
     navigator.clipboard.writeText(`${window.location.origin}?room=${activeProjectId}`);
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    setTimeout(() => setCopied(false), 1800);
   };
 
   const run = useCallback(() => setSrcDoc(buildDocument(code)), [code]);
 
   const resetCode = () => {
-    if (doc) {
-      doc.transact(() => {
-        (["html", "css", "javascript"] as Lang[]).forEach((lang) => {
-          const yText = doc.getText(lang);
-          yText.delete(0, yText.length);
-          yText.insert(0, DEFAULT_CODE[lang]);
-        });
+    doc?.transact(() => {
+      EDITORS.forEach(({ id }) => {
+        const yText = doc.getText(id);
+        yText.delete(0, yText.length);
+        yText.insert(0, DEFAULT_CODE[id]);
       });
-    }
+    });
     setCode(DEFAULT_CODE);
     setSrcDoc(buildDocument(DEFAULT_CODE));
     setSaveStatus("idle");
@@ -151,9 +151,7 @@ export default function App() {
     try {
       await updateProject(token, activeProjectId, {
         title: projectTitle,
-        html: code.html,
-        css: code.css,
-        javascript: code.javascript,
+        ...code,
         layout,
         isPublic,
       });
@@ -168,7 +166,7 @@ export default function App() {
     let active = true;
 
     getProject(token, activeProjectId)
-      .then(({ workspace, isOwner: ownerFlag }) => {
+      .then(({ workspace, isOwner: owner }) => {
         if (!active) return;
         const nextCode: Record<Lang, string> = {
           html: workspace.html ?? DEFAULT_HTML,
@@ -177,16 +175,12 @@ export default function App() {
         };
         setProjectTitle(workspace.title || "Untitled Project");
         setIsPublic(Boolean(workspace.isPublic));
-        setIsOwner(ownerFlag);
+        setIsOwner(owner);
         setCode(nextCode);
         setSrcDoc(buildDocument(nextCode));
-        if (workspace.layout && LAYOUTS.includes(workspace.layout)) {
-          setLayout(workspace.layout);
-        }
+        if (workspace.layout && LAYOUTS.includes(workspace.layout)) setLayout(workspace.layout);
       })
-      .catch(() => {
-        if (active) handleBackToDashboard();
-      });
+      .catch(() => active && clearActiveRoom());
 
     return () => {
       active = false;
@@ -206,9 +200,7 @@ export default function App() {
 
   useEffect(() => {
     const onMouseDown = (e: MouseEvent) => {
-      if (dropRef.current && !dropRef.current.contains(e.target as Node)) {
-        setViewMenuOpen(false);
-      }
+      if (dropRef.current && !dropRef.current.contains(e.target as Node)) setViewMenuOpen(false);
     };
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
@@ -226,47 +218,46 @@ export default function App() {
     window.addEventListener("pointerup", onUp);
   };
 
-  const startMainResize = (e: React.PointerEvent, dir: "h" | "v") => {
-    if (!workRef.current) return;
-    const rect = workRef.current.getBoundingClientRect();
+  const resizeMain = (e: React.PointerEvent, dir: "h" | "v") => {
+    const rect = workRef.current?.getBoundingClientRect();
+    if (!rect) return;
     startDrag(e, (ev) => {
-      if (dir === "h") {
-        setSplitRatio(clamp(((ev.clientX - rect.left) / rect.width) * 100, 15, 85));
-      } else {
-        const pct = clamp(((ev.clientY - rect.top) / rect.height) * 100, 15, 85);
-        layout === "grid-2x2" ? setQuadRowRatio(pct) : setSplitRatio(pct);
-      }
+      const raw =
+        dir === "h"
+          ? ((ev.clientX - rect.left) / rect.width) * 100
+          : ((ev.clientY - rect.top) / rect.height) * 100;
+      const pct = clamp(raw, 15, 85);
+      dir === "v" && layout === "grid-2x2" ? setQuadRowRatio(pct) : setSplitRatio(pct);
     });
   };
 
-  const startBoxResize = (e: React.PointerEvent, idx: number, dir: "v" | "h") => {
-    if (!stackRef.current) return;
-    const rect = stackRef.current.getBoundingClientRect();
+  const resizeBox = (e: React.PointerEvent, idx: number, dir: "v" | "h") => {
+    const rect = stackRef.current?.getBoundingClientRect();
+    if (!rect) return;
     const total = dir === "v" ? rect.height : rect.width;
     const start = dir === "v" ? e.clientY : e.clientX;
-    const initW = [...weights];
+    const base = [...weights] as Weights;
 
     startDrag(e, (ev) => {
       const diff = (((dir === "v" ? ev.clientY : ev.clientX) - start) / total) * 100;
-      const sum = initW[idx] + initW[idx + 1];
-      const first = clamp(initW[idx] + diff, 10, sum - 10);
-      const next = [...initW] as [number, number, number];
-      next[idx] = first;
-      next[idx + 1] = sum - first;
+      const sum = base[idx] + base[idx + 1];
+      const next = [...base] as Weights;
+      next[idx] = clamp(base[idx] + diff, 10, sum - 10);
+      next[idx + 1] = sum - next[idx];
       setWeights(next);
     });
   };
 
   const expandBox = (idx: number) => {
-    const next: [number, number, number] = [12, 12, 12];
+    const next: Weights = [12, 12, 12];
     next[idx] = 76;
     setWeights(next);
   };
 
   const minimizeBox = (idx: number) => {
-    const next = [...weights] as [number, number, number];
-    const freed = next[idx] - 10;
+    const freed = weights[idx] - 10;
     if (freed <= 0) return;
+    const next = [...weights] as Weights;
     next[idx] = 10;
     next[(idx + 1) % 3] += freed / 2;
     next[(idx + 2) % 3] += freed / 2;
@@ -279,40 +270,7 @@ export default function App() {
     setWeights([33.33, 33.33, 33.34]);
   };
 
-  const renderEditor = (idx: number) => {
-    const cfg = EDITORS[idx];
-    return (
-      <EditorCard
-        config={cfg}
-        value={code[cfg.id]}
-        yText={doc?.getText(cfg.id)}
-        awareness={provider?.awareness}
-        onChange={(v) => {
-          setCode((prev) => ({ ...prev, [cfg.id]: v }));
-          if (saveStatus !== "idle") setSaveStatus("idle");
-        }}
-        onExpand={() => expandBox(idx)}
-        onMinimize={() => minimizeBox(idx)}
-      />
-    );
-  };
-
-  const renderPreview = () => (
-    <div className="preview-container">
-      <iframe
-        title="preview"
-        className="frame"
-        style={{ pointerEvents: dragging ? "none" : "auto" }}
-        srcDoc={srcDoc}
-        sandbox="allow-scripts allow-modals"
-      />
-    </div>
-  );
-
-  if (!token) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
-  }
-
+  if (!token) return <AuthScreen onAuthenticated={handleAuth} />;
   if (!activeProjectId) {
     return (
       <Dashboard
@@ -324,21 +282,45 @@ export default function App() {
     );
   }
 
+  const editor = (idx: number) => {
+    const cfg = EDITORS[idx];
+    return (
+      <EditorCard
+        config={cfg}
+        value={code[cfg.id]}
+        yText={doc?.getText(cfg.id)}
+        awareness={provider?.awareness}
+        onChange={(v) => {
+          setCode((prev) => ({ ...prev, [cfg.id]: v }));
+          setSaveStatus("idle");
+        }}
+        onExpand={() => expandBox(idx)}
+        onMinimize={() => minimizeBox(idx)}
+      />
+    );
+  };
+
+  const preview = (
+    <div className="preview-container">
+      <iframe
+        title="preview"
+        className="frame"
+        style={{ pointerEvents: dragging ? "none" : "auto" }}
+        srcDoc={srcDoc}
+        sandbox="allow-scripts allow-modals"
+      />
+    </div>
+  );
+
   const isRowTop = layout === "row-top";
-  const saveLabel =
-    saveStatus === "saving"
-      ? "Saving..."
-      : saveStatus === "saved"
-        ? "Saved"
-        : saveStatus === "error"
-          ? "Retry Save"
-          : "Save";
+  const gridLeft = { width: `${splitRatio}%`, height: "100%", minWidth: 0, overflow: "hidden" };
+  const gridRight = { minWidth: 0, overflow: "hidden" };
 
   return (
     <div className={`app ${dragging ? "no-select" : ""}`}>
       <nav className="topnav">
         <div className="d-flex align-items-center gap-3">
-          <button className="tool-btn" onClick={handleBackToDashboard} title="Back to Projects">
+          <button className="tool-btn" onClick={clearActiveRoom} title="Back to Projects">
             ← Projects
           </button>
           <div className="brand-group d-flex align-items-center gap-2">
@@ -350,14 +332,11 @@ export default function App() {
             <span className="brand">{projectTitle}</span>
           </div>
           <span className="user-chip">{isPublic ? "Public" : "Private"}</span>
-          <span className={`sync-pill ${status}`}>
-            <span className="sync-dot" />
-            {status === "connected" ? `${peers.length} live` : "Reconnecting..."}
-          </span>
+          <CollaboratorsMenu peers={peers} isConnected={status === "connected"} />
         </div>
 
         <div className="d-flex align-items-center gap-3">
-          <button className="tool-btn" onClick={handleCopyRoomLink} title="Copy shareable room link">
+          <button className="tool-btn" onClick={handleCopyLink} title="Copy shareable room link">
             {copied ? "Link Copied ✓" : "Share"}
           </button>
 
@@ -376,7 +355,7 @@ export default function App() {
                       onClick={() => {
                         setLayout(m);
                         setViewMenuOpen(false);
-                        if (saveStatus !== "idle") setSaveStatus("idle");
+                        setSaveStatus("idle");
                       }}
                     >
                       {m.replace("-", " ").toUpperCase()}
@@ -397,7 +376,7 @@ export default function App() {
             </button>
             {isOwner && (
               <button className="tool-btn" onClick={handleSave} disabled={saveStatus === "saving"}>
-                {saveLabel}
+                {SAVE_LABELS[saveStatus]}
               </button>
             )}
           </div>
@@ -429,11 +408,11 @@ export default function App() {
                   className={isRowTop ? "flex-pane-h" : "flex-pane"}
                   style={{ flex: `${weights[idx]} 1 0%` }}
                 >
-                  {renderEditor(idx)}
+                  {editor(idx)}
                   {idx < 2 && (
                     <div
                       className={isRowTop ? "drag-v" : "drag-h"}
-                      onPointerDown={(e) => startBoxResize(e, idx, isRowTop ? "h" : "v")}
+                      onPointerDown={(e) => resizeBox(e, idx, isRowTop ? "h" : "v")}
                     />
                   )}
                 </div>
@@ -441,37 +420,29 @@ export default function App() {
             </div>
             <div
               className={isRowTop ? "drag-h" : "drag-v"}
-              onPointerDown={(e) => startMainResize(e, isRowTop ? "v" : "h")}
+              onPointerDown={(e) => resizeMain(e, isRowTop ? "v" : "h")}
             />
-            <div className="pane-right">{renderPreview()}</div>
+            <div className="pane-right">{preview}</div>
           </>
         )}
 
         {layout === "grid-2x2" && (
           <div className="w-100 h-100 d-flex flex-column overflow-hidden">
             <div className="d-flex w-100" style={{ height: `${quadRowRatio}%`, minHeight: 0 }}>
-              <div style={{ width: `${splitRatio}%`, height: "100%", minWidth: 0, overflow: "hidden" }}>
-                {renderEditor(0)}
-              </div>
-              <div className="drag-v" onPointerDown={(e) => startMainResize(e, "h")} />
-              <div className="flex-grow-1 h-100" style={{ minWidth: 0, overflow: "hidden" }}>
-                {renderEditor(1)}
-              </div>
+              <div style={gridLeft}>{editor(0)}</div>
+              <div className="drag-v" onPointerDown={(e) => resizeMain(e, "h")} />
+              <div className="flex-grow-1 h-100" style={gridRight}>{editor(1)}</div>
             </div>
-            <div className="drag-h" onPointerDown={(e) => startMainResize(e, "v")} />
+            <div className="drag-h" onPointerDown={(e) => resizeMain(e, "v")} />
             <div className="d-flex flex-grow-1 w-100" style={{ minHeight: 0 }}>
-              <div style={{ width: `${splitRatio}%`, height: "100%", minWidth: 0, overflow: "hidden" }}>
-                {renderEditor(2)}
-              </div>
-              <div className="drag-v" onPointerDown={(e) => startMainResize(e, "h")} />
-              <div className="flex-grow-1 h-100" style={{ minWidth: 0, overflow: "hidden" }}>
-                {renderPreview()}
-              </div>
+              <div style={gridLeft}>{editor(2)}</div>
+              <div className="drag-v" onPointerDown={(e) => resizeMain(e, "h")} />
+              <div className="flex-grow-1 h-100" style={gridRight}>{preview}</div>
             </div>
           </div>
         )}
 
-        {layout === "full-preview" && <div className="w-100 h-100">{renderPreview()}</div>}
+        {layout === "full-preview" && <div className="w-100 h-100">{preview}</div>}
       </main>
     </div>
   );
