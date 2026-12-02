@@ -15,7 +15,7 @@ import {
   type LayoutMode,
   type UserProfile,
 } from "./utils/constants";
-import { getProject, updateProject } from "./utils/workspaceApi";
+import { getProject, updateProject, type PublicAccess } from "./utils/workspaceApi";
 
 type Weights = [number, number, number];
 type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -68,6 +68,7 @@ export default function App() {
 
   const [projectTitle, setProjectTitle] = useState("Untitled Project");
   const [isPublic, setIsPublic] = useState(false);
+  const [publicAccess, setPublicAccess] = useState<PublicAccess>("edit");
   const [isOwner, setIsOwner] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -86,12 +87,26 @@ export default function App() {
   const stackRef = useRef<HTMLDivElement>(null);
   const dropRef = useRef<HTMLDivElement>(null);
 
+  const isReadOnly = !isOwner && publicAccess === "view";
+
   const onRemoteCode = useCallback((lang: Lang, value: string) => {
     setCode((prev) => (prev[lang] === value ? prev : { ...prev, [lang]: value }));
   }, []);
 
   const { doc, provider, status } = useCollabRoom(activeProjectId, token, user, onRemoteCode);
   const peers = usePeerPresence(provider?.awareness, user?.email?.split("@")[0]);
+
+  useEffect(() => {
+    if (!doc) return;
+    const meta = doc.getMap<string>("meta");
+    const syncMeta = () => {
+      const access = meta.get("publicAccess");
+      if (access === "edit" || access === "view") setPublicAccess(access);
+    };
+    syncMeta();
+    meta.observe(syncMeta);
+    return () => meta.unobserve(syncMeta);
+  }, [doc]);
 
   const clearActiveRoom = () => {
     localStorage.removeItem("syncora_active_project");
@@ -130,9 +145,22 @@ export default function App() {
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const handleToggleAccess = async () => {
+    if (!token || !activeProjectId || !isOwner) return;
+    const prev = publicAccess;
+    const next: PublicAccess = prev === "edit" ? "view" : "edit";
+    setPublicAccess(next);
+    try {
+      await updateProject(token, activeProjectId, { publicAccess: next });
+    } catch {
+      setPublicAccess(prev);
+    }
+  };
+
   const run = useCallback(() => setSrcDoc(buildDocument(code)), [code]);
 
   const resetCode = () => {
+    if (isReadOnly) return;
     doc?.transact(() => {
       EDITORS.forEach(({ id }) => {
         const yText = doc.getText(id);
@@ -154,6 +182,7 @@ export default function App() {
         ...code,
         layout,
         isPublic,
+        publicAccess,
       });
       setSaveStatus("saved");
     } catch {
@@ -175,6 +204,7 @@ export default function App() {
         };
         setProjectTitle(workspace.title || "Untitled Project");
         setIsPublic(Boolean(workspace.isPublic));
+        setPublicAccess(workspace.publicAccess === "view" ? "view" : "edit");
         setIsOwner(owner);
         setCode(nextCode);
         setSrcDoc(buildDocument(nextCode));
@@ -290,6 +320,7 @@ export default function App() {
         value={code[cfg.id]}
         yText={doc?.getText(cfg.id)}
         awareness={provider?.awareness}
+        readOnly={isReadOnly}
         onChange={(v) => {
           setCode((prev) => ({ ...prev, [cfg.id]: v }));
           setSaveStatus("idle");
@@ -332,6 +363,16 @@ export default function App() {
             <span className="brand">{projectTitle}</span>
           </div>
           <span className="user-chip">{isPublic ? "Public" : "Private"}</span>
+          {isPublic && isOwner && (
+            <button
+              className={`tool-btn access-toggle ${publicAccess === "view" ? "is-view" : ""}`}
+              onClick={handleToggleAccess}
+              title="Toggle guest editing permission"
+            >
+              {publicAccess === "edit" ? "Guests: Can Edit" : "Guests: View Only"}
+            </button>
+          )}
+          {isReadOnly && <span className="user-chip readonly-chip">View Only</span>}
           <CollaboratorsMenu peers={peers} isConnected={status === "connected"} />
         </div>
 
@@ -371,9 +412,11 @@ export default function App() {
 
           <div className="d-flex align-items-center gap-2">
             <span className="shortcut">{IS_MAC ? "⌘" : "Ctrl"} + Enter</span>
-            <button className="tool-btn" onClick={resetCode} title="Reset code to default">
-              Reset
-            </button>
+            {!isReadOnly && (
+              <button className="tool-btn" onClick={resetCode} title="Reset code to default">
+                Reset
+              </button>
+            )}
             {isOwner && (
               <button className="tool-btn" onClick={handleSave} disabled={saveStatus === "saving"}>
                 {SAVE_LABELS[saveStatus]}

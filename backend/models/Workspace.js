@@ -8,6 +8,11 @@ const workspaceSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    publicAccess: {
+      type: String,
+      enum: ["edit", "view"],
+      default: "edit",
+    },
     title: {
       type: String,
       default: "Untitled Project",

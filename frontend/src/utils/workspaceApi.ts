@@ -1,12 +1,15 @@
-import type { Lang, LayoutMode } from "./constants";
+import type { LayoutMode } from "./constants";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
+
+export type PublicAccess = "edit" | "view";
 
 export interface ProjectSummary {
   _id: string;
   title: string;
   layout: LayoutMode;
   isPublic: boolean;
+  publicAccess?: PublicAccess;
   createdAt: string;
   updatedAt: string;
 }
@@ -25,30 +28,38 @@ export interface CreateProjectPayload {
   javascript?: string;
   layout?: LayoutMode;
   isPublic?: boolean;
+  publicAccess?: PublicAccess;
 }
 
-export interface UpdateProjectPayload {
-  title?: string;
-  html?: string;
-  css?: string;
-  javascript?: string;
-  layout?: LayoutMode;
-  isPublic?: boolean;
-}
+export type UpdateProjectPayload = CreateProjectPayload;
 
-function authHeaders(token: string) {
-  return {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${token}`,
-  };
+async function apiFetch<T>(
+  path: string,
+  token: string,
+  init: RequestInit = {},
+  fallbackError = "Request failed"
+): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: {
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || fallbackError);
+  }
+  return res.json();
 }
 
 export async function listProjects(token: string): Promise<ProjectSummary[]> {
-  const res = await fetch(`${API_BASE}/api/workspace`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error("Failed to load projects");
-  const data = await res.json();
+  const data = await apiFetch<{ workspaces?: ProjectSummary[] }>(
+    "/api/workspace",
+    token,
+    {},
+    "Failed to load projects"
+  );
   return data.workspaces ?? [];
 }
 
@@ -56,28 +67,20 @@ export async function createProject(
   token: string,
   payload: CreateProjectPayload
 ): Promise<ProjectDetail> {
-  const res = await fetch(`${API_BASE}/api/workspace`, {
-    method: "POST",
-    headers: authHeaders(token),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error("Failed to create project");
-  const data = await res.json();
+  const data = await apiFetch<{ workspace: ProjectDetail }>(
+    "/api/workspace",
+    token,
+    { method: "POST", body: JSON.stringify(payload) },
+    "Failed to create project"
+  );
   return data.workspace;
 }
 
-export async function getProject(
+export function getProject(
   token: string,
   id: string
 ): Promise<{ workspace: ProjectDetail; isOwner: boolean }> {
-  const res = await fetch(`${API_BASE}/api/workspace/${id}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to load project");
-  }
-  return res.json();
+  return apiFetch(`/api/workspace/${id}`, token, {}, "Failed to load project");
 }
 
 export async function updateProject(
@@ -85,20 +88,15 @@ export async function updateProject(
   id: string,
   payload: UpdateProjectPayload
 ): Promise<ProjectDetail> {
-  const res = await fetch(`${API_BASE}/api/workspace/${id}`, {
-    method: "PUT",
-    headers: authHeaders(token),
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error("Failed to update project");
-  const data = await res.json();
+  const data = await apiFetch<{ workspace: ProjectDetail }>(
+    `/api/workspace/${id}`,
+    token,
+    { method: "PUT", body: JSON.stringify(payload) },
+    "Failed to update project"
+  );
   return data.workspace;
 }
 
 export async function deleteProject(token: string, id: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/workspace/${id}`, {
-    method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok) throw new Error("Failed to delete project");
+  await apiFetch(`/api/workspace/${id}`, token, { method: "DELETE" }, "Failed to delete project");
 }

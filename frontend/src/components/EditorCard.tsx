@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
@@ -40,6 +40,7 @@ interface EditorCardProps {
   onChange: (value: string) => void;
   yText?: Y.Text;
   awareness?: Awareness;
+  readOnly?: boolean;
   onExpand?: () => void;
   onMinimize?: () => void;
 }
@@ -50,11 +51,17 @@ export default function EditorCard({
   onChange,
   yText,
   awareness,
+  readOnly = false,
   onExpand,
   onMinimize,
 }: EditorCardProps) {
   const { id, label, file, color } = config;
   const [editor, setEditor] = useState<Parameters<OnMount>[0] | null>(null);
+
+  const options = useMemo(
+    () => ({ ...EDITOR_OPTIONS, readOnly, domReadOnly: readOnly }),
+    [readOnly]
+  );
 
   useEffect(() => {
     if (!editor || !yText || !awareness) return;
@@ -101,7 +108,7 @@ export default function EditorCard({
           beforeMount={defineTheme}
           onMount={(ed) => setEditor(ed)}
           onChange={yText ? undefined : (v) => onChange(v ?? "")}
-          options={EDITOR_OPTIONS}
+          options={options}
         />
       </div>
     </section>

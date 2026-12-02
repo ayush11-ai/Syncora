@@ -5,6 +5,7 @@ const Workspace = require("../models/Workspace");
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 const PERSIST_DEBOUNCE_MS = 1500;
+const rooms = new Map();
 
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) {
@@ -21,6 +22,29 @@ function toUint8Array(val) {
   return null;
 }
 
+function syncRoomAccess(roomId, { isPublic, publicAccess }) {
+  const room = rooms.get(String(roomId));
+  if (!room) return;
+
+  if (typeof isPublic === "boolean") room.isPublic = isPublic;
+  if (publicAccess === "edit" || publicAccess === "view") {
+    room.publicAccess = publicAccess;
+    const meta = room.doc.getMap("meta");
+    if (meta.get("publicAccess") !== publicAccess) {
+      meta.set("publicAccess", publicAccess);
+    }
+  }
+
+  room.conns.forEach((_, client) => {
+    if (client.isOwner) return;
+    if (!room.isPublic) {
+      client.close(4003, "Workspace is now private");
+    } else {
+      client.canEdit = room.publicAccess === "edit";
+    }
+  });
+}
+
 async function attachCollabServer(httpServer) {
   const [Y, syncProtocol, awarenessProtocol, encoding, decoding] = await Promise.all([
     import("yjs"),
@@ -31,7 +55,6 @@ async function attachCollabServer(httpServer) {
   ]);
 
   const wss = new WebSocketServer({ noServer: true });
-  const rooms = new Map();
 
   async function persistRoom(roomId, doc) {
     try {
@@ -56,6 +79,7 @@ async function attachCollabServer(httpServer) {
 
     const doc = new Y.Doc();
     const savedState = toUint8Array(workspace.yjsState);
+    const publicAccess = workspace.publicAccess === "view" ? "view" : "edit";
 
     if (savedState && savedState.length > 0) {
       Y.applyUpdate(doc, savedState);
@@ -68,8 +92,20 @@ async function attachCollabServer(httpServer) {
       persistRoom(roomId, doc);
     }
 
+    const meta = doc.getMap("meta");
+    if (meta.get("publicAccess") !== publicAccess) {
+      meta.set("publicAccess", publicAccess);
+    }
+
     const awareness = new awarenessProtocol.Awareness(doc);
-    const room = { doc, awareness, conns: new Map(), saveTimer: null };
+    const room = {
+      doc,
+      awareness,
+      conns: new Map(),
+      saveTimer: null,
+      isPublic: Boolean(workspace.isPublic),
+      publicAccess,
+    };
 
     doc.on("update", (update, origin) => {
       const encoder = encoding.createEncoder();
@@ -125,10 +161,12 @@ async function attachCollabServer(httpServer) {
     }
   }
 
-  wss.on("connection", (ws, _req, { roomId, workspace }) => {
+  wss.on("connection", (ws, _req, { roomId, workspace, isOwner, canEdit }) => {
     const room = getOrCreateRoom(roomId, workspace);
-    room.conns.set(ws, new Set());
+    ws.isOwner = isOwner;
+    ws.canEdit = canEdit;
     ws.isAlive = true;
+    room.conns.set(ws, new Set());
 
     ws.on("pong", () => {
       ws.isAlive = true;
@@ -158,7 +196,14 @@ async function attachCollabServer(httpServer) {
         if (type === MSG_SYNC) {
           const encoder = encoding.createEncoder();
           encoding.writeVarUint(encoder, MSG_SYNC);
-          syncProtocol.readSyncMessage(decoder, encoder, room.doc, ws);
+          if (ws.canEdit) {
+            syncProtocol.readSyncMessage(decoder, encoder, room.doc, ws);
+          } else {
+            const syncType = decoding.readVarUint(decoder);
+            if (syncType === syncProtocol.messageYjsSyncStep1) {
+              syncProtocol.readSyncStep1(decoder, encoder, room.doc);
+            }
+          }
           if (encoding.length(encoder) > 1) send(ws, encoding.toUint8Array(encoder));
         } else if (type === MSG_AWARENESS) {
           awarenessProtocol.applyAwarenessUpdate(
@@ -201,14 +246,16 @@ async function attachCollabServer(httpServer) {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       const userId = decoded.userId || decoded.id || decoded._id;
       const workspace = await Workspace.findById(roomId).lean();
+      const isOwner = Boolean(workspace && String(workspace.userId) === String(userId));
 
-      if (!workspace || (!workspace.isPublic && String(workspace.userId) !== String(userId))) {
+      if (!workspace || (!workspace.isPublic && !isOwner)) {
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
         return socket.destroy();
       }
 
+      const canEdit = isOwner || workspace.publicAccess !== "view";
       wss.handleUpgrade(req, socket, head, (ws) => {
-        wss.emit("connection", ws, req, { roomId, workspace });
+        wss.emit("connection", ws, req, { roomId, workspace, isOwner, canEdit });
       });
     } catch {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
@@ -217,4 +264,4 @@ async function attachCollabServer(httpServer) {
   });
 }
 
-module.exports = { attachCollabServer };
+module.exports = { attachCollabServer, syncRoomAccess };
