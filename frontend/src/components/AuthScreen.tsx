@@ -8,14 +8,12 @@ interface AuthScreenProps {
 const FEATURES = [
   {
     title: "Real-Time Collaboration",
-    desc: "Co-edit HTML, CSS, and JS simultaneously with live colored cursors and zero merge conflicts.",
     icon: (
       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
     ),
   },
   {
     title: "Sandboxed Live Preview",
-    desc: "Run code safely in an isolated iframe across flexible, resizable multi-pane layouts.",
     icon: (
       <>
         <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -25,7 +23,6 @@ const FEATURES = [
   },
   {
     title: "Flexible Sharing Permissions",
-    desc: "Share public workspaces and toggle guests between live editing and view-only mode anytime.",
     icon: (
       <>
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -156,17 +153,14 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </p>
 
             <div className="auth-features">
-              {FEATURES.map(({ title, desc, icon }) => (
+              {FEATURES.map(({ title, icon }) => (
                 <div key={title} className="auth-feature">
                   <div className="auth-feature-icon">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                       {icon}
                     </svg>
                   </div>
-                  <div>
-                    <h3 className="auth-feature-title">{title}</h3>
-                    <p className="auth-feature-desc">{desc}</p>
-                  </div>
+                  <span className="auth-feature-title">{title}</span>
                 </div>
               ))}
             </div>
