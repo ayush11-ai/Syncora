@@ -40,7 +40,7 @@
   background: var(--dark);
   color: var(--light);
   border-right: 1px solid var(--border);
-  padding: 44px 52px;
+  padding: 48px 56px;
   display: flex;
   justify-content: center;
   overflow: hidden;
@@ -72,11 +72,12 @@
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 460px;
+  max-width: 472px;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 40px;
+  gap: 48px;
 }
 
 .auth-layout .auth-brand {
@@ -111,33 +112,39 @@
 .auth-layout .auth-headline {
   font-size: 36px;
   font-weight: 600;
-  line-height: 1.14;
+  line-height: 1.15;
   letter-spacing: -0.03em;
   color: var(--light);
-  margin: 0 0 14px;
+  margin: 0 0 16px;
 }
 
 .auth-layout .auth-lead {
   font-size: 15px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--muted);
   margin: 0;
-  max-width: 420px;
+  max-width: 44ch;
+  text-wrap: pretty;
 }
 
 .auth-layout .auth-features {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  margin-top: 34px;
-  padding-top: 30px;
+  gap: 28px;
+  margin-top: 38px;
+  padding-top: 34px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .auth-layout .auth-feature {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 16px;
+}
+
+.auth-layout .auth-feature > div:last-child {
+  flex: 1;
+  min-width: 0;
 }
 
 .auth-layout .auth-feature-icon {
@@ -151,22 +158,31 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-top: 2px;
+  margin-top: 1px;
+}
+
+.auth-layout .auth-feature-icon svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
 }
 
 .auth-layout .auth-feature-title {
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 500;
+  line-height: 1.35;
   color: var(--light);
-  margin: 0 0 3px;
+  margin: 0 0 6px;
   letter-spacing: -0.01em;
 }
 
 .auth-layout .auth-feature-desc {
   font-size: 13.5px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: #8e8e98;
   margin: 0;
+  max-width: 365px;
+  text-wrap: pretty;
 }
 
 .auth-layout .auth-sidebar-footer {
@@ -174,6 +190,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  padding-top: 8px;
   font-size: 12px;
   color: #52525b;
 }
