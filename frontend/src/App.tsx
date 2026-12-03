@@ -19,6 +19,7 @@ import { getProject, updateProject, type PublicAccess } from "./utils/workspaceA
 
 type Weights = [number, number, number];
 type SaveStatus = "idle" | "saving" | "saved" | "error";
+type NavMenu = "more" | "account" | null;
 
 const DEFAULT_CODE: Record<Lang, string> = {
   html: DEFAULT_HTML,
@@ -26,12 +27,20 @@ const DEFAULT_CODE: Record<Lang, string> = {
   javascript: DEFAULT_JS,
 };
 
-const LAYOUTS: LayoutMode[] = ["stack-left", "row-top", "grid-2x2", "full-preview"];
+const LAYOUT_OPTIONS: { id: LayoutMode; label: string }[] = [
+  { id: "stack-left", label: "Stack Left" },
+  { id: "row-top", label: "Row Top" },
+  { id: "grid-2x2", label: "Grid 2×2" },
+  { id: "full-preview", label: "Full Preview" },
+];
+
+const LAYOUTS = LAYOUT_OPTIONS.map((l) => l.id);
+
 const SAVE_LABELS: Record<SaveStatus, string> = {
   idle: "Save",
   saving: "Saving...",
   saved: "Saved",
-  error: "Retry Save",
+  error: "Retry",
 };
 
 const IS_MAC = /Mac/i.test(navigator.platform);
@@ -76,7 +85,7 @@ export default function App() {
   const [srcDoc, setSrcDoc] = useState(() => buildDocument(DEFAULT_CODE));
   const [layout, setLayout] = useState<LayoutMode>("stack-left");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
-  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<NavMenu>(null);
 
   const [splitRatio, setSplitRatio] = useState(40);
   const [quadRowRatio, setQuadRowRatio] = useState(50);
@@ -85,7 +94,6 @@ export default function App() {
 
   const workRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
-  const dropRef = useRef<HTMLDivElement>(null);
 
   const isReadOnly = !isOwner && publicAccess === "view";
 
@@ -113,6 +121,7 @@ export default function App() {
     window.history.replaceState({}, "", window.location.pathname);
     setActiveProjectId(null);
     setSaveStatus("idle");
+    setOpenMenu(null);
   };
 
   const handleAuth = (newToken: string, profile: UserProfile) => {
@@ -171,6 +180,7 @@ export default function App() {
     setCode(DEFAULT_CODE);
     setSrcDoc(buildDocument(DEFAULT_CODE));
     setSaveStatus("idle");
+    setOpenMenu(null);
   };
 
   const handleSave = async () => {
@@ -229,12 +239,20 @@ export default function App() {
   }, [run]);
 
   useEffect(() => {
+    if (!openMenu) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (dropRef.current && !dropRef.current.contains(e.target as Node)) setViewMenuOpen(false);
+      if (!(e.target as HTMLElement).closest(".ide-menu-wrap")) setOpenMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenu(null);
     };
     document.addEventListener("mousedown", onMouseDown);
-    return () => document.removeEventListener("mousedown", onMouseDown);
-  }, []);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
 
   const startDrag = (e: React.PointerEvent, onMove: (ev: PointerEvent) => void) => {
     e.preventDefault();
@@ -298,6 +316,7 @@ export default function App() {
     setSplitRatio(layout === "row-top" ? 50 : 40);
     setQuadRowRatio(50);
     setWeights([33.33, 33.33, 33.34]);
+    setOpenMenu(null);
   };
 
   if (!token) return <AuthScreen onAuthenticated={handleAuth} />;
@@ -346,94 +365,206 @@ export default function App() {
   const isRowTop = layout === "row-top";
   const gridLeft = { width: `${splitRatio}%`, height: "100%", minWidth: 0, overflow: "hidden" };
   const gridRight = { minWidth: 0, overflow: "hidden" };
+  const accountInitial = (user?.email?.[0] || "U").toUpperCase();
 
   return (
-    <div className={`app ${dragging ? "no-select" : ""}`}>
-      <nav className="topnav">
-        <div className="d-flex align-items-center gap-3">
-          <button className="tool-btn" onClick={clearActiveRoom} title="Back to Projects">
-            ← Projects
+    <div className={`app ide-page ${dragging ? "no-select" : ""}`}>
+      <nav className="topnav ide-nav">
+        {/* Left: Project Identity */}
+        <div className="ide-nav-left">
+          <button
+            type="button"
+            className="ide-back-btn"
+            onClick={clearActiveRoom}
+            title="Back to Projects"
+            aria-label="Back to Projects"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M19 12H5M12 19l-7-7 7-7" />
+            </svg>
+            <span className="ide-back-label">Projects</span>
           </button>
-          <div className="brand-group d-flex align-items-center gap-2">
-            <svg className="nav-logo" viewBox="0 0 24 24" width="22" height="22">
-              <rect width="24" height="24" rx="4" fill="#fafafa" />
+
+          <span className="ide-nav-divider" aria-hidden="true" />
+
+          <div className="brand-group ide-project-meta">
+            <svg className="nav-logo" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+              <rect width="24" height="24" rx="5" fill="#fafafa" />
               <path d="M8.5 7.5 3.5 12l5 4.5M15.5 7.5l5 4.5-5 4.5" stroke="#09090b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
               <path d="m13.5 4.5-5 8h5l-3 7 6-9h-5l2-6z" fill="#09090b" />
             </svg>
-            <span className="brand">{projectTitle}</span>
+            <span className="ide-project-title" title={projectTitle}>
+              {projectTitle}
+            </span>
           </div>
-          <span className="user-chip">{isPublic ? "Public" : "Private"}</span>
-          {isPublic && isOwner && (
-            <button
-              className={`tool-btn access-toggle ${publicAccess === "view" ? "is-view" : ""}`}
-              onClick={handleToggleAccess}
-              title="Toggle guest editing permission"
-            >
-              {publicAccess === "edit" ? "Guests: Can Edit" : "Guests: View Only"}
-            </button>
-          )}
-          {isReadOnly && <span className="user-chip readonly-chip">View Only</span>}
-          <CollaboratorsMenu peers={peers} isConnected={status === "connected"} />
+
+          <span className={`ide-vis-pill ${isPublic ? "is-public" : ""}`}>
+            {isPublic ? "Public" : "Private"}
+          </span>
         </div>
 
-        <div className="d-flex align-items-center gap-3">
-          <button className="tool-btn" onClick={handleCopyLink} title="Copy shareable room link">
-            {copied ? "Link Copied ✓" : "Share"}
+        {/* Middle: Collaboration */}
+        <div className="ide-nav-center">
+          <CollaboratorsMenu
+            peers={peers}
+            isConnected={status === "connected"}
+            isPublic={isPublic}
+            isOwner={isOwner}
+            publicAccess={publicAccess}
+            onToggleAccess={handleToggleAccess}
+          />
+        </div>
+
+        {/* Right: Primary Actions + Secondary Menus */}
+        <div className="ide-nav-right">
+          <button
+            type="button"
+            className="tool-btn ide-action-btn"
+            onClick={handleCopyLink}
+            title="Copy shareable room link"
+          >
+            {copied ? "Copied ✓" : "Share"}
           </button>
 
-          <div className="position-relative" ref={dropRef}>
-            <button className="tool-btn" onClick={() => setViewMenuOpen((v) => !v)}>
-              Change View
+          {isOwner && (
+            <button
+              type="button"
+              className="tool-btn ide-action-btn"
+              onClick={handleSave}
+              disabled={saveStatus === "saving"}
+              title="Save workspace"
+            >
+              {SAVE_LABELS[saveStatus]}
             </button>
-            {viewMenuOpen && (
-              <div className="popover-box">
-                <div className="pop-title">Layout Options</div>
-                <div className="pop-grid">
-                  {LAYOUTS.map((m) => (
-                    <button
-                      key={m}
-                      className={`pop-opt ${layout === m ? "active" : ""}`}
-                      onClick={() => {
-                        setLayout(m);
-                        setViewMenuOpen(false);
-                        setSaveStatus("idle");
-                      }}
-                    >
-                      {m.replace("-", " ").toUpperCase()}
-                    </button>
-                  ))}
+          )}
+
+          <button
+            type="button"
+            className="run-btn ide-run-btn"
+            onClick={run}
+            title={`Run preview (${IS_MAC ? "⌘" : "Ctrl"} + Enter)`}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M6 4l14 8-14 8V4z" />
+            </svg>
+            <span>Run</span>
+          </button>
+
+          <span className="ide-nav-divider" aria-hidden="true" />
+
+          {/* More Menu */}
+          <div className="ide-menu-wrap">
+            <button
+              type="button"
+              className={`ide-icon-btn ${openMenu === "more" ? "active" : ""}`}
+              onClick={() => setOpenMenu((m) => (m === "more" ? null : "more"))}
+              aria-label="More workspace options"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === "more"}
+              title="Workspace options"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.75" />
+                <circle cx="12" cy="12" r="1.75" />
+                <circle cx="19" cy="12" r="1.75" />
+              </svg>
+            </button>
+
+            {openMenu === "more" && (
+              <div className="popover-box ide-more-menu" role="menu">
+                <div className="pop-section">
+                  <div className="pop-title">View Layout</div>
+                  <div className="pop-grid">
+                    {LAYOUT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={layout === opt.id}
+                        className={`pop-opt ${layout === opt.id ? "active" : ""}`}
+                        onClick={() => {
+                          setLayout(opt.id);
+                          setOpenMenu(null);
+                          setSaveStatus("idle");
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <button className="reset-link" onClick={resetSizes}>
-                  Reset Sizes
-                </button>
+
+                <div className="pop-section">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ide-menu-item"
+                    onClick={resetSizes}
+                  >
+                    <span>Reset Layout</span>
+                  </button>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ide-menu-item"
+                      onClick={resetCode}
+                    >
+                      <span>Reset Code to Default</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="pop-section">
+                  <div className="pop-title">Keyboard Shortcuts</div>
+                  <div className="ide-shortcut-row">
+                    <span>Run preview</span>
+                    <kbd>{IS_MAC ? "⌘" : "Ctrl"} + Enter</kbd>
+                  </div>
+                  <div className="ide-shortcut-row">
+                    <span>Close menus</span>
+                    <kbd>Esc</kbd>
+                  </div>
+                </div>
               </div>
             )}
           </div>
 
-          <div className="d-flex align-items-center gap-2">
-            <span className="shortcut">{IS_MAC ? "⌘" : "Ctrl"} + Enter</span>
-            {!isReadOnly && (
-              <button className="tool-btn" onClick={resetCode} title="Reset code to default">
-                Reset
-              </button>
-            )}
-            {isOwner && (
-              <button className="tool-btn" onClick={handleSave} disabled={saveStatus === "saving"}>
-                {SAVE_LABELS[saveStatus]}
-              </button>
+          {/* Account Menu */}
+          <div className="ide-menu-wrap">
+            <button
+              type="button"
+              className={`ide-avatar-btn ${openMenu === "account" ? "active" : ""}`}
+              onClick={() => setOpenMenu((m) => (m === "account" ? null : "account"))}
+              aria-label="Account menu"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === "account"}
+              title={user?.email || "Account"}
+            >
+              {accountInitial}
+            </button>
+
+            {openMenu === "account" && (
+              <div className="popover-box ide-account-menu" role="menu">
+                {user && (
+                  <div className="ide-account-header">
+                    <span className="ide-account-label">Signed in as</span>
+                    <span className="ide-account-email" title={user.email}>
+                      {user.email}
+                    </span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ide-menu-item danger"
+                  onClick={handleSignOut}
+                >
+                  Sign out
+                </button>
+              </div>
             )}
           </div>
-
-          <button className="run-btn" onClick={run}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M5 3l14 9-14 9V3z" />
-            </svg>
-            Run
-          </button>
-
-          <button className="tool-btn signout" onClick={handleSignOut}>
-            Sign out
-          </button>
         </div>
       </nav>
 
