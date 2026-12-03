@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { UserProfile } from "../utils/constants";
 import { DEFAULT_CSS, DEFAULT_HTML, DEFAULT_JS } from "../utils/constants";
 import {
@@ -61,9 +61,13 @@ export default function Dashboard({
   const [name, setName] = useState("");
   const [isPublic, setIsPublic] = useState(false);
   const [creating, setCreating] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+
+  const trimmedName = name.trim();
+  const isNameValid = trimmedName.length > 0 && trimmedName.length <= 80;
 
   useEffect(() => {
     let active = true;
@@ -95,10 +99,14 @@ export default function Dashboard({
   }, [toast]);
 
   useEffect(() => {
+    if (modalOpen) nameInputRef.current?.focus();
+  }, [modalOpen]);
+
+  useEffect(() => {
     if (!modalOpen && !menuId) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setModalOpen(false);
+        if (!creating) setModalOpen(false);
         setMenuId(null);
       }
     };
@@ -113,7 +121,7 @@ export default function Dashboard({
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onPointerDown);
     };
-  }, [modalOpen, menuId]);
+  }, [modalOpen, menuId, creating]);
 
   const counts = useMemo(() => {
     const pub = projects.filter((p) => p.isPublic).length;
@@ -135,14 +143,18 @@ export default function Dashboard({
     setModalOpen(true);
   };
 
+  const closeModal = () => {
+    if (!creating) setModalOpen(false);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (creating) return;
+    if (creating || !isNameValid) return;
     setCreating(true);
     setError("");
     try {
       const created = await createProject(token, {
-        title: name.trim() || "Untitled Project",
+        title: trimmedName,
         html: DEFAULT_HTML,
         css: DEFAULT_CSS,
         javascript: DEFAULT_JS,
@@ -485,18 +497,27 @@ export default function Dashboard({
       </main>
 
       {modalOpen && (
-        <div className="modal-backdrop-custom" onClick={() => setModalOpen(false)}>
+        <div
+          className="modal-backdrop-custom"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-project-title"
+          onClick={closeModal}
+        >
           <form
             className="create-modal-card"
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreate}
           >
             <div className="create-modal-head">
-              <h2 className="create-modal-title">New Project</h2>
+              <h2 id="create-project-title" className="create-modal-title">
+                New Project
+              </h2>
               <button
                 type="button"
                 className="mini-btn"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
+                disabled={creating}
                 aria-label="Close"
               >
                 ✕
@@ -508,6 +529,7 @@ export default function Dashboard({
                 Project Name
               </label>
               <input
+                ref={nameInputRef}
                 id="project-name-input"
                 autoFocus
                 type="text"
@@ -515,46 +537,58 @@ export default function Dashboard({
                 placeholder="e.g. Interactive Navbar"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                disabled={creating}
                 maxLength={80}
+                autoComplete="off"
               />
             </div>
 
-            <div className="visibility-row">
-              <div>
+            <div className="visibility-section">
+              <div className="visibility-row">
                 <span className="create-field-label">Visibility</span>
-                <p className="create-field-hint">
-                  {isPublic
-                    ? "Anyone with the room link can view or collaborate."
-                    : "Only accessible to your account."}
-                </p>
+                <div className="seg-toggle" role="group" aria-label="Visibility">
+                  <button
+                    type="button"
+                    aria-pressed={!isPublic}
+                    className={`seg-btn ${!isPublic ? "active" : ""}`}
+                    onClick={() => setIsPublic(false)}
+                    disabled={creating}
+                  >
+                    Private
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isPublic}
+                    className={`seg-btn ${isPublic ? "active" : ""}`}
+                    onClick={() => setIsPublic(true)}
+                    disabled={creating}
+                  >
+                    Public
+                  </button>
+                </div>
               </div>
-              <div className="seg-toggle" role="group" aria-label="Visibility">
-                <button
-                  type="button"
-                  className={`seg-btn ${!isPublic ? "active" : ""}`}
-                  onClick={() => setIsPublic(false)}
-                >
-                  Private
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn ${isPublic ? "active" : ""}`}
-                  onClick={() => setIsPublic(true)}
-                >
-                  Public
-                </button>
-              </div>
+              <p className="create-field-hint">
+                {isPublic
+                  ? "Anyone with the project link can access this project."
+                  : "Only you can access this project."}
+              </p>
             </div>
 
             <div className="create-modal-actions">
               <button
                 type="button"
-                className="tool-btn"
-                onClick={() => setModalOpen(false)}
+                className="tool-btn modal-cancel-btn"
+                onClick={closeModal}
+                disabled={creating}
               >
                 Cancel
               </button>
-              <button type="submit" className="dash-primary-btn" disabled={creating}>
+              <button
+                type="submit"
+                className="dash-primary-btn"
+                disabled={creating || !isNameValid}
+              >
+                {creating && <span className="btn-spinner" aria-hidden="true" />}
                 {creating ? "Creating..." : "Create Project"}
               </button>
             </div>
