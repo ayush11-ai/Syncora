@@ -510,7 +510,7 @@ export default function App() {
                       className="ide-menu-item"
                       onClick={resetCode}
                     >
-                      <span>Reset Code to Default</span>
+                      <span>Restore Starter Code</span>
                     </button>
                   )}
                 </div>
