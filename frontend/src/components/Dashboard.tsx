@@ -1,10 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { UserProfile } from "../utils/constants";
-import {
-  DEFAULT_CSS,
-  DEFAULT_HTML,
-  DEFAULT_JS,
-} from "../utils/constants";
+import { DEFAULT_CSS, DEFAULT_HTML, DEFAULT_JS } from "../utils/constants";
 import {
   createProject,
   deleteProject,
@@ -20,6 +16,32 @@ interface DashboardProps {
   onSignOut: () => void;
 }
 
+type VisibilityFilter = "all" | "public" | "private";
+
+const FILTERS: { id: VisibilityFilter; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "public", label: "Public" },
+  { id: "private", label: "Private" },
+];
+
+function formatUpdated(iso: string): string {
+  const date = new Date(iso);
+  const diffMs = Date.now() - date.getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) return "Updated just now";
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return "Updated just now";
+  if (mins < 60) return `Updated ${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `Updated ${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `Updated ${days}d ago`;
+  return `Updated ${date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })}`;
+}
+
 export default function Dashboard({
   token,
   user,
@@ -30,6 +52,10 @@ export default function Dashboard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [toast, setToast] = useState(false);
+
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<VisibilityFilter>("all");
+  const [menuId, setMenuId] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState("");
@@ -49,8 +75,10 @@ export default function Dashboard({
           setError("");
         }
       })
-      .catch((err) => {
-        if (active) setError(err.message || "Could not load projects");
+      .catch((err: unknown) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Could not load projects");
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -62,18 +90,44 @@ export default function Dashboard({
 
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(false), 2500);
+    const timer = window.setTimeout(() => setToast(false), 2600);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
   useEffect(() => {
-    if (!modalOpen) return;
+    if (!modalOpen && !menuId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setModalOpen(false);
+      if (e.key === "Escape") {
+        setModalOpen(false);
+        setMenuId(null);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuId && !(e.target as HTMLElement).closest(".dash-card-menu")) {
+        setMenuId(null);
+      }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [modalOpen]);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, [modalOpen, menuId]);
+
+  const counts = useMemo(() => {
+    const pub = projects.filter((p) => p.isPublic).length;
+    return { all: projects.length, public: pub, private: projects.length - pub };
+  }, [projects]);
+
+  const filteredProjects = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (filter === "public" && !p.isPublic) return false;
+      if (filter === "private" && p.isPublic) return false;
+      return !q || p.title.toLowerCase().includes(q);
+    });
+  }, [projects, query, filter]);
 
   const openModal = () => {
     setName("");
@@ -98,28 +152,28 @@ export default function Dashboard({
       setProjects((prev) => [created, ...prev]);
       setModalOpen(false);
       setToast(true);
-    } catch (err: any) {
-      setError(err.message || "Failed to create project");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create project");
     } finally {
       setCreating(false);
     }
   };
 
-  const handleRenameSubmit = async (id: string) => {
+  const handleRenameSubmit = async (project: ProjectSummary) => {
     const trimmed = renameValue.trim();
     setEditingId(null);
-    if (!trimmed) return;
+    if (!trimmed || trimmed === project.title) return;
     try {
-      const updated = await updateProject(token, id, { title: trimmed });
+      const updated = await updateProject(token, project._id, { title: trimmed });
       setProjects((prev) =>
         prev.map((p) =>
-          p._id === id
+          p._id === project._id
             ? { ...p, title: updated.title, updatedAt: updated.updatedAt }
             : p
         )
       );
-    } catch (err: any) {
-      setError(err.message || "Failed to rename project");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to rename project");
     }
   };
 
@@ -130,31 +184,34 @@ export default function Dashboard({
       });
       setProjects((prev) =>
         prev.map((p) =>
-          p._id === project._id ? { ...p, isPublic: updated.isPublic } : p
+          p._id === project._id
+            ? { ...p, isPublic: updated.isPublic, updatedAt: updated.updatedAt }
+            : p
         )
       );
-    } catch (err: any) {
-      setError(err.message || "Failed to update visibility");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to update visibility");
     }
   };
 
   const handleDelete = async (project: ProjectSummary) => {
-    if (!window.confirm(`Delete "${project.title}"?`)) return;
+    setMenuId(null);
+    if (!window.confirm(`Delete "${project.title}"? This action cannot be undone.`)) return;
     try {
       await deleteProject(token, project._id);
       setProjects((prev) => prev.filter((p) => p._id !== project._id));
-    } catch (err: any) {
-      setError(err.message || "Failed to delete project");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to delete project");
     }
   };
 
   return (
     <div className="app dashboard-page">
-      <nav className="topnav">
-        <div className="d-flex align-items-center gap-4">
-          <div className="brand-group d-flex align-items-center gap-2">
-            <svg className="nav-logo" viewBox="0 0 24 24" width="22" height="22">
-              <rect width="24" height="24" rx="4" fill="#fafafa" />
+      <nav className="topnav dash-nav">
+        <div className="dash-nav-left">
+          <div className="brand-group dash-brand">
+            <svg className="nav-logo" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <rect width="24" height="24" rx="5" fill="#fafafa" />
               <path
                 d="M8.5 7.5 3.5 12l5 4.5M15.5 7.5l5 4.5-5 4.5"
                 stroke="#09090b"
@@ -167,112 +224,265 @@ export default function Dashboard({
             </svg>
             <span className="brand">Syncora</span>
           </div>
-          {user && <span className="user-chip">{user.email}</span>}
+          {user && (
+            <>
+              <span className="dash-nav-sep" aria-hidden="true">/</span>
+              <span className="dash-user-email" title={user.email}>
+                {user.email}
+              </span>
+            </>
+          )}
         </div>
 
-        <button className="tool-btn signout" onClick={onSignOut}>
+        <button type="button" className="tool-btn signout" onClick={onSignOut}>
           Sign out
         </button>
       </nav>
 
-      <div className="dash-container">
-        <div className="dash-header">
+      <main className="dash-container">
+        <header className="dash-header">
           <div>
             <h1 className="dash-title">Projects</h1>
             <p className="dash-subtitle">
-              Create, organize, and launch your frontend playgrounds.
+              Manage, search, and launch your collaborative HTML, CSS, and JavaScript workspaces.
             </p>
           </div>
 
-          <div className="d-flex align-items-center gap-3">
+          <div className="dash-header-actions">
             {toast && (
-              <div className="create-toast">
-                <span className="toast-tick">✓</span>
-                <span>New project is created</span>
+              <div className="create-toast" role="status">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+                <span>Project created</span>
               </div>
             )}
-            <button type="button" className="run-btn" onClick={openModal}>
-              + New Project
+            <button type="button" className="dash-primary-btn" onClick={openModal}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              New Project
             </button>
           </div>
-        </div>
+        </header>
 
-        {error && <div className="dash-error">{error}</div>}
+        {!loading && projects.length > 0 && (
+          <div className="dash-toolbar">
+            <div className="dash-search-wrap">
+              <svg className="dash-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              <input
+                type="text"
+                className="dash-search-input"
+                placeholder="Search projects..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                aria-label="Search projects"
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="dash-search-clear"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+
+            <div className="dash-filters" role="tablist" aria-label="Filter projects by visibility">
+              {FILTERS.map(({ id, label }) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === id}
+                  className={`dash-filter-btn ${filter === id ? "active" : ""}`}
+                  onClick={() => setFilter(id)}
+                >
+                  <span>{label}</span>
+                  <span className="dash-filter-count">{counts[id]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="dash-error" role="alert">
+            <span>{error}</span>
+            <button type="button" className="dash-error-dismiss" onClick={() => setError("")} aria-label="Dismiss error">
+              ✕
+            </button>
+          </div>
+        )}
 
         {loading ? (
-          <div className="dash-empty">Loading your projects...</div>
-        ) : projects.length === 0 ? (
-          <div className="dash-empty">
-            No projects yet. Click <strong>+ New Project</strong> to create one.
-          </div>
-        ) : (
-          <div className="dash-grid">
-            {projects.map((p) => (
-              <div key={p._id} className="project-card">
-                <div className="project-card-top">
-                  {editingId === p._id ? (
-                    <input
-                      autoFocus
-                      className="dash-rename-input"
-                      value={renameValue}
-                      onChange={(e) => setRenameValue(e.target.value)}
-                      onBlur={() => handleRenameSubmit(p._id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleRenameSubmit(p._id);
-                        if (e.key === "Escape") setEditingId(null);
-                      }}
-                    />
-                  ) : (
-                    <h2
-                      className="project-card-title"
-                      onClick={() => onOpenProject(p._id)}
-                      title="Open project"
-                    >
-                      {p.title}
-                    </h2>
-                  )}
-
-                  <button
-                    type="button"
-                    className={`vis-badge ${p.isPublic ? "public" : "private"}`}
-                    onClick={() => handleToggleVisibility(p)}
-                  >
-                    {p.isPublic ? "Public" : "Private"}
-                  </button>
-                </div>
-
-                <div className="project-card-meta">
-                  Updated {new Date(p.updatedAt).toLocaleDateString()}
-                </div>
-
-                <div className="project-card-actions">
-                  <button
-                    className="run-btn"
-                    onClick={() => onOpenProject(p._id)}
-                  >
-                    Open
-                  </button>
-                  <button
-                    className="tool-btn"
-                    onClick={() => {
-                      setEditingId(p._id);
-                      setRenameValue(p.title);
-                    }}
-                  >
-                    Rename
-                  </button>
-                  <button
-                    className="tool-btn signout"
-                    onClick={() => handleDelete(p)}
-                  >
-                    Delete
-                  </button>
-                </div>
+          <div className="dash-grid" aria-busy="true" aria-label="Loading projects">
+            {[0, 1, 2].map((n) => (
+              <div key={n} className="project-card dash-skeleton">
+                <div className="skel-line skel-title" />
+                <div className="skel-line skel-meta" />
+                <div className="skel-line skel-footer" />
               </div>
             ))}
           </div>
+        ) : projects.length === 0 ? (
+          <section className="dash-empty-state">
+            <div className="dash-empty-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+                <path d="M12 11v4M10 13h4" />
+              </svg>
+            </div>
+            <h2 className="dash-empty-title">No projects yet</h2>
+            <p className="dash-empty-desc">
+              Create your first collaborative playground to start writing and previewing code.
+            </p>
+            <button type="button" className="dash-primary-btn" onClick={openModal}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Create Project
+            </button>
+          </section>
+        ) : filteredProjects.length === 0 ? (
+          <section className="dash-empty-state compact">
+            <h2 className="dash-empty-title">No matching projects</h2>
+            <p className="dash-empty-desc">
+              No workspaces matched your current search or visibility filter.
+            </p>
+            <button
+              type="button"
+              className="tool-btn"
+              onClick={() => {
+                setQuery("");
+                setFilter("all");
+              }}
+            >
+              Clear filters
+            </button>
+          </section>
+        ) : (
+          <div className="dash-grid">
+            {filteredProjects.map((p) => {
+              const isMenuOpen = menuId === p._id;
+              return (
+                <article key={p._id} className="project-card">
+                  <div className="project-card-top">
+                    {editingId === p._id ? (
+                      <input
+                        autoFocus
+                        className="dash-rename-input"
+                        value={renameValue}
+                        maxLength={80}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onBlur={() => handleRenameSubmit(p)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleRenameSubmit(p);
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                      />
+                    ) : (
+                      <h2
+                        className="project-card-title"
+                        onClick={() => onOpenProject(p._id)}
+                        title={p.title}
+                      >
+                        {p.title}
+                      </h2>
+                    )}
+
+                    <div className="dash-card-controls">
+                      <button
+                        type="button"
+                        className={`vis-badge ${p.isPublic ? "public" : "private"}`}
+                        onClick={() => handleToggleVisibility(p)}
+                        title={`Switch to ${p.isPublic ? "Private" : "Public"}`}
+                      >
+                        <span className="vis-dot" aria-hidden="true" />
+                        {p.isPublic ? "Public" : "Private"}
+                      </button>
+
+                      <div className="dash-card-menu">
+                        <button
+                          type="button"
+                          className={`dash-kebab-btn ${isMenuOpen ? "active" : ""}`}
+                          aria-label={`Project options for ${p.title}`}
+                          aria-haspopup="menu"
+                          aria-expanded={isMenuOpen}
+                          onClick={() => setMenuId(isMenuOpen ? null : p._id)}
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <circle cx="5" cy="12" r="1.75" />
+                            <circle cx="12" cy="12" r="1.75" />
+                            <circle cx="19" cy="12" r="1.75" />
+                          </svg>
+                        </button>
+
+                        {isMenuOpen && (
+                          <div className="dash-dropdown" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="dash-dropdown-item"
+                              onClick={() => {
+                                setMenuId(null);
+                                setEditingId(p._id);
+                                setRenameValue(p.title);
+                              }}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                              Rename
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="dash-dropdown-item danger"
+                              onClick={() => handleDelete(p)}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+                              </svg>
+                              Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="project-card-meta">{formatUpdated(p.updatedAt)}</div>
+
+                  <div className="project-card-footer">
+                    <div className="dash-stack-tags" aria-label="Workspace languages">
+                      <span>HTML</span>
+                      <span>CSS</span>
+                      <span>JS</span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="dash-open-btn"
+                      onClick={() => onOpenProject(p._id)}
+                    >
+                      Open
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
-      </div>
+      </main>
 
       {modalOpen && (
         <div className="modal-backdrop-custom" onClick={() => setModalOpen(false)}>
@@ -293,22 +503,31 @@ export default function Dashboard({
               </button>
             </div>
 
-            <label className="create-field-label" htmlFor="project-name-input">
-              Project Name
-            </label>
-            <input
-              id="project-name-input"
-              autoFocus
-              type="text"
-              className="dash-input w-100"
-              placeholder="e.g. Side Navbar"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={80}
-            />
+            <div className="create-field-group">
+              <label className="create-field-label" htmlFor="project-name-input">
+                Project Name
+              </label>
+              <input
+                id="project-name-input"
+                autoFocus
+                type="text"
+                className="dash-input"
+                placeholder="e.g. Interactive Navbar"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={80}
+              />
+            </div>
 
             <div className="visibility-row">
-              <span className="create-field-label m-0">Visibility</span>
+              <div>
+                <span className="create-field-label">Visibility</span>
+                <p className="create-field-hint">
+                  {isPublic
+                    ? "Anyone with the room link can view or collaborate."
+                    : "Only accessible to your account."}
+                </p>
+              </div>
               <div className="seg-toggle" role="group" aria-label="Visibility">
                 <button
                   type="button"
@@ -335,8 +554,8 @@ export default function Dashboard({
               >
                 Cancel
               </button>
-              <button type="submit" className="run-btn" disabled={creating}>
-                {creating ? "Creating..." : "Create"}
+              <button type="submit" className="dash-primary-btn" disabled={creating}>
+                {creating ? "Creating..." : "Create Project"}
               </button>
             </div>
           </form>
