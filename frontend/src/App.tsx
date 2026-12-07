@@ -3,6 +3,7 @@ import "./App.css";
 import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
 import EditorCard from "./components/EditorCard";
+import ConsolePanel, { type ConsoleEntry, type ConsoleLevel } from "./components/ConsolePanel";
 import { CollaboratorsMenu } from "./components/CollaboratorsMenu";
 import { useCollabRoom } from "./hooks/useCollabRoom";
 import { usePeerPresence } from "./hooks/usePeerPresence";
@@ -43,6 +44,9 @@ const SAVE_LABELS: Record<SaveStatus, string> = {
   error: "Retry",
 };
 
+const CONSOLE_LEVELS = new Set<ConsoleLevel>(["log", "info", "warn", "error"]);
+const MAX_CONSOLE_LOGS = 200;
+
 const IS_MAC = /Mac/i.test(navigator.platform);
 const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
 
@@ -56,16 +60,68 @@ function getStoredUser(): UserProfile | null {
   }
 }
 
+const CONSOLE_BRIDGE = `<script>(function(){
+  var send=function(type,args){window.parent.postMessage({source:"syncora-console",type:type,args:args},"*");};
+  var fmt=function(v){
+    if(v===null)return"null";
+    if(v===undefined)return"undefined";
+    if(typeof v==="string")return v;
+    if(typeof v==="number"||typeof v==="boolean"||typeof v==="bigint"||typeof v==="symbol")return String(v);
+    if(typeof v==="function")return"[Function"+(v.name?": "+v.name:"")+"]";
+    if(v instanceof Error)return v.stack||v.name+": "+v.message;
+    if(typeof Element!=="undefined"&&v instanceof Element)return"<"+v.tagName.toLowerCase()+(v.id?"#"+v.id:"")+">";
+    try{
+      var seen=new WeakSet();
+      return JSON.stringify(v,function(_,val){
+        if(typeof val==="bigint")return val.toString()+"n";
+        if(typeof val==="function")return"[Function]";
+        if(typeof val==="object"&&val!==null){
+          if(seen.has(val))return"[Circular]";
+          seen.add(val);
+        }
+        return val;
+      },2);
+    }catch(e){return String(v);}
+  };
+  ["log","info","warn","error"].forEach(function(m){
+    var orig=console[m];
+    console[m]=function(){
+      var out=[];
+      for(var i=0;i<arguments.length;i++)out.push(fmt(arguments[i]));
+      send(m,out);
+      if(orig)orig.apply(console,arguments);
+    };
+  });
+  var origClear=console.clear;
+  console.clear=function(){send("clear",[]);if(origClear)origClear.apply(console);};
+  window.addEventListener("error",function(e){
+    var msg=e.error?fmt(e.error):(e.message||"Runtime error");
+    send("error",[e.lineno?msg+" (line "+e.lineno+")":msg]);
+  });
+  window.addEventListener("unhandledrejection",function(e){
+    send("error",["Unhandled Promise rejection: "+fmt(e.reason)]);
+  });
+})();<\/script>`;
+
 function buildDocument({ html, css, javascript }: Record<Lang, string>): string {
   const safeJs = javascript.replace(/<\/script/gi, "<\\/script");
   return `<!DOCTYPE html>
 <html>
-<head><style>${css}</style></head>
+<head><style>${css}</style>${CONSOLE_BRIDGE}</head>
 <body>
 ${html}
 <script>try { ${safeJs} } catch (err) { console.error(err); }</script>
 </body>
 </html>`;
+}
+
+function formatTime(): string {
+  return new Date().toLocaleTimeString([], {
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 }
 
 export default function App() {
@@ -83,9 +139,13 @@ export default function App() {
 
   const [code, setCode] = useState(DEFAULT_CODE);
   const [srcDoc, setSrcDoc] = useState(() => buildDocument(DEFAULT_CODE));
+  const [runKey, setRunKey] = useState(0);
   const [layout, setLayout] = useState<LayoutMode>("stack-left");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
   const [openMenu, setOpenMenu] = useState<NavMenu>(null);
+
+  const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
+  const [consoleOpen, setConsoleOpen] = useState(false);
 
   const [splitRatio, setSplitRatio] = useState(40);
   const [quadRowRatio, setQuadRowRatio] = useState(50);
@@ -94,6 +154,8 @@ export default function App() {
 
   const workRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const nextLogId = useRef(1);
 
   const isReadOnly = !isOwner && publicAccess === "view";
 
@@ -103,6 +165,34 @@ export default function App() {
 
   const { doc, provider, status } = useCollabRoom(activeProjectId, token, user, onRemoteCode);
   const peers = usePeerPresence(provider?.awareness, user?.email?.split("@")[0]);
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== iframeRef.current?.contentWindow) return;
+      const data = e.data;
+      if (!data || data.source !== "syncora-console") return;
+
+      if (data.type === "clear") {
+        setConsoleLogs([]);
+        return;
+      }
+
+      if (!CONSOLE_LEVELS.has(data.type) || !Array.isArray(data.args)) return;
+
+      const entry: ConsoleEntry = {
+        id: nextLogId.current++,
+        level: data.type,
+        message: data.args.map(String).join(" "),
+        timestamp: formatTime(),
+      };
+      setConsoleLogs((prev) =>
+        prev.length >= MAX_CONSOLE_LOGS ? [...prev.slice(-(MAX_CONSOLE_LOGS - 1)), entry] : [...prev, entry]
+      );
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   useEffect(() => {
     if (!doc) return;
@@ -122,6 +212,7 @@ export default function App() {
     setActiveProjectId(null);
     setSaveStatus("idle");
     setOpenMenu(null);
+    setConsoleLogs([]);
   };
 
   const handleAuth = (newToken: string, profile: UserProfile) => {
@@ -135,6 +226,7 @@ export default function App() {
     localStorage.setItem("syncora_active_project", id);
     setActiveProjectId(id);
     setSaveStatus("idle");
+    setConsoleLogs([]);
   };
 
   const handleSignOut = () => {
@@ -166,7 +258,11 @@ export default function App() {
     }
   };
 
-  const run = useCallback(() => setSrcDoc(buildDocument(code)), [code]);
+  const run = useCallback(() => {
+    setConsoleLogs([]);
+    setSrcDoc(buildDocument(code));
+    setRunKey((k) => k + 1);
+  }, [code]);
 
   const resetCode = () => {
     if (isReadOnly) return;
@@ -178,7 +274,9 @@ export default function App() {
       });
     });
     setCode(DEFAULT_CODE);
+    setConsoleLogs([]);
     setSrcDoc(buildDocument(DEFAULT_CODE));
+    setRunKey((k) => k + 1);
     setSaveStatus("idle");
     setOpenMenu(null);
   };
@@ -217,7 +315,9 @@ export default function App() {
         setPublicAccess(workspace.publicAccess === "view" ? "view" : "edit");
         setIsOwner(owner);
         setCode(nextCode);
+        setConsoleLogs([]);
         setSrcDoc(buildDocument(nextCode));
+        setRunKey((k) => k + 1);
         if (workspace.layout && LAYOUTS.includes(workspace.layout)) setLayout(workspace.layout);
       })
       .catch(() => active && clearActiveRoom());
@@ -351,13 +451,23 @@ export default function App() {
   };
 
   const preview = (
-    <div className="preview-container">
-      <iframe
-        title="preview"
-        className="frame"
-        style={{ pointerEvents: dragging ? "none" : "auto" }}
-        srcDoc={srcDoc}
-        sandbox="allow-scripts allow-modals"
+    <div className="preview-pane">
+      <div className="preview-container">
+        <iframe
+          ref={iframeRef}
+          key={runKey}
+          title="preview"
+          className="frame"
+          style={{ pointerEvents: dragging ? "none" : "auto" }}
+          srcDoc={srcDoc}
+          sandbox="allow-scripts allow-modals"
+        />
+      </div>
+      <ConsolePanel
+        entries={consoleLogs}
+        open={consoleOpen}
+        onToggle={() => setConsoleOpen((v) => !v)}
+        onClear={() => setConsoleLogs([])}
       />
     </div>
   );
@@ -510,7 +620,7 @@ export default function App() {
                       className="ide-menu-item"
                       onClick={resetCode}
                     >
-                      <span>Restore Starter Code</span>
+                      <span>Reset Code to Default</span>
                     </button>
                   )}
                 </div>

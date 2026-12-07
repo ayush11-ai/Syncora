@@ -873,8 +873,208 @@
   border-color: #3f3f46;
 }
 
-.preview-container {
+.preview-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  gap: 8px;
+}
+
+.preview-pane .preview-container {
+  flex: 1;
+  height: auto;
+  min-height: 0;
   background: #ffffff;
+}
+
+/* Embedded Console Panel */
+.ide-page .console-panel {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease;
+}
+
+.ide-page .console-panel:hover {
+  border-color: #3f3f46;
+}
+
+.ide-page .console-panel.is-open {
+  height: 184px;
+  max-height: 45%;
+}
+
+.ide-page .console-head {
+  height: 34px;
+  padding: 0 10px 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.ide-page .console-panel.is-open .console-head {
+  border-bottom: 1px solid var(--border);
+}
+
+.ide-page .console-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--light);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ide-page .console-chevron {
+  color: #71717a;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.ide-page .console-chevron.is-open {
+  transform: rotate(90deg);
+  color: var(--light);
+}
+
+.ide-page .console-title {
+  letter-spacing: -0.01em;
+}
+
+.ide-page .console-badge {
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--dark);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.ide-page .console-badge.is-error {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.ide-page .console-badge.is-warn {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.ide-page .console-clear-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.ide-page .console-clear-btn:hover:not(:disabled) {
+  color: var(--light);
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.ide-page .console-clear-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.ide-page .console-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--dark);
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 12px;
+}
+
+.ide-page .console-empty {
+  padding: 14px 12px;
+  color: #71717a;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.ide-page .console-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ide-page .console-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+}
+
+.ide-page .console-row.is-warn {
+  background: rgba(245, 158, 11, 0.07);
+  color: #fde68a;
+}
+
+.ide-page .console-row.is-error {
+  background: rgba(239, 68, 68, 0.08);
+  color: #fca5a5;
+}
+
+.ide-page .console-level {
+  flex-shrink: 0;
+  width: 38px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #71717a;
+  padding-top: 2px;
+}
+
+.ide-page .console-row.is-warn .console-level {
+  color: #fbbf24;
+}
+
+.ide-page .console-row.is-error .console-level {
+  color: #f87171;
+}
+
+.ide-page .console-msg {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ide-page .console-time {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: #52525b;
+  padding-top: 2px;
+  font-variant-numeric: tabular-nums;
 }
 
 .box-head {
