@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UserProfile } from "../utils/constants";
-import { DEFAULT_CSS, DEFAULT_HTML, DEFAULT_JS } from "../utils/constants";
+import { PROJECT_TEMPLATES, type TemplateId } from "../utils/templates";
 import {
   createProject,
   deleteProject,
@@ -60,6 +60,7 @@ export default function Dashboard({
   const [modalOpen, setModalOpen] = useState(false);
   const [name, setName] = useState("");
   const [isPublic, setIsPublic] = useState(false);
+  const [templateId, setTemplateId] = useState<TemplateId>("welcome");
   const [creating, setCreating] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -140,6 +141,7 @@ export default function Dashboard({
   const openModal = () => {
     setName("");
     setIsPublic(false);
+    setTemplateId("welcome");
     setModalOpen(true);
   };
 
@@ -152,12 +154,14 @@ export default function Dashboard({
     if (creating || !isNameValid) return;
     setCreating(true);
     setError("");
+    const template =
+      PROJECT_TEMPLATES.find((t) => t.id === templateId) ?? PROJECT_TEMPLATES[0];
     try {
       const created = await createProject(token, {
         title: trimmedName,
-        html: DEFAULT_HTML,
-        css: DEFAULT_CSS,
-        javascript: DEFAULT_JS,
+        html: template.html,
+        css: template.css,
+        javascript: template.javascript,
         layout: "stack-left",
         isPublic,
       });
@@ -310,291 +314,3 @@ export default function Dashboard({
                 <button
                   key={id}
                   type="button"
-                  role="tab"
-                  aria-selected={filter === id}
-                  className={`dash-filter-btn ${filter === id ? "active" : ""}`}
-                  onClick={() => setFilter(id)}
-                >
-                  <span>{label}</span>
-                  <span className="dash-filter-count">{counts[id]}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="dash-error" role="alert">
-            <span>{error}</span>
-            <button type="button" className="dash-error-dismiss" onClick={() => setError("")} aria-label="Dismiss error">
-              ✕
-            </button>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="dash-grid" aria-busy="true" aria-label="Loading projects">
-            {[0, 1, 2].map((n) => (
-              <div key={n} className="project-card dash-skeleton">
-                <div className="skel-line skel-title" />
-                <div className="skel-line skel-meta" />
-                <div className="skel-line skel-footer" />
-              </div>
-            ))}
-          </div>
-        ) : projects.length === 0 ? (
-          <section className="dash-empty-state">
-            <div className="dash-empty-icon" aria-hidden="true">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
-                <path d="M12 11v4M10 13h4" />
-              </svg>
-            </div>
-            <h2 className="dash-empty-title">No projects yet</h2>
-            <p className="dash-empty-desc">
-              Create your first collaborative playground to start writing and previewing code.
-            </p>
-            <button type="button" className="dash-primary-btn" onClick={openModal}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-              Create Project
-            </button>
-          </section>
-        ) : filteredProjects.length === 0 ? (
-          <section className="dash-empty-state compact">
-            <h2 className="dash-empty-title">No matching projects</h2>
-            <p className="dash-empty-desc">
-              No workspaces matched your current search or visibility filter.
-            </p>
-            <button
-              type="button"
-              className="tool-btn"
-              onClick={() => {
-                setQuery("");
-                setFilter("all");
-              }}
-            >
-              Clear filters
-            </button>
-          </section>
-        ) : (
-          <div className="dash-grid">
-            {filteredProjects.map((p) => {
-              const isMenuOpen = menuId === p._id;
-              return (
-                <article key={p._id} className="project-card">
-                  <div className="project-card-top">
-                    {editingId === p._id ? (
-                      <input
-                        autoFocus
-                        className="dash-rename-input"
-                        value={renameValue}
-                        maxLength={80}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onBlur={() => handleRenameSubmit(p)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") handleRenameSubmit(p);
-                          if (e.key === "Escape") setEditingId(null);
-                        }}
-                      />
-                    ) : (
-                      <h2
-                        className="project-card-title"
-                        onClick={() => onOpenProject(p._id)}
-                        title={p.title}
-                      >
-                        {p.title}
-                      </h2>
-                    )}
-
-                    <div className="dash-card-controls">
-                      <button
-                        type="button"
-                        className={`vis-badge ${p.isPublic ? "public" : "private"}`}
-                        onClick={() => handleToggleVisibility(p)}
-                        title={`Switch to ${p.isPublic ? "Private" : "Public"}`}
-                      >
-                        <span className="vis-dot" aria-hidden="true" />
-                        {p.isPublic ? "Public" : "Private"}
-                      </button>
-
-                      <div className="dash-card-menu">
-                        <button
-                          type="button"
-                          className={`dash-kebab-btn ${isMenuOpen ? "active" : ""}`}
-                          aria-label={`Project options for ${p.title}`}
-                          aria-haspopup="menu"
-                          aria-expanded={isMenuOpen}
-                          onClick={() => setMenuId(isMenuOpen ? null : p._id)}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <circle cx="5" cy="12" r="1.75" />
-                            <circle cx="12" cy="12" r="1.75" />
-                            <circle cx="19" cy="12" r="1.75" />
-                          </svg>
-                        </button>
-
-                        {isMenuOpen && (
-                          <div className="dash-dropdown" role="menu">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="dash-dropdown-item"
-                              onClick={() => {
-                                setMenuId(null);
-                                setEditingId(p._id);
-                                setRenameValue(p.title);
-                              }}
-                            >
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                              Rename
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="dash-dropdown-item danger"
-                              onClick={() => handleDelete(p)}
-                            >
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
-                              </svg>
-                              Delete
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="project-card-meta">{formatUpdated(p.updatedAt)}</div>
-
-                  <div className="project-card-footer">
-                    <div className="dash-stack-tags" aria-label="Workspace languages">
-                      <span>HTML</span>
-                      <span>CSS</span>
-                      <span>JS</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="dash-open-btn"
-                      onClick={() => onOpenProject(p._id)}
-                    >
-                      Open
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="M5 12h14M13 6l6 6-6 6" />
-                      </svg>
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </main>
-
-      {modalOpen && (
-        <div
-          className="modal-backdrop-custom"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="create-project-title"
-          onClick={closeModal}
-        >
-          <form
-            className="create-modal-card"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreate}
-          >
-            <div className="create-modal-head">
-              <h2 id="create-project-title" className="create-modal-title">
-                New Project
-              </h2>
-              <button
-                type="button"
-                className="mini-btn"
-                onClick={closeModal}
-                disabled={creating}
-                aria-label="Close"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="create-field-group">
-              <label className="create-field-label" htmlFor="project-name-input">
-                Project Name
-              </label>
-              <input
-                ref={nameInputRef}
-                id="project-name-input"
-                autoFocus
-                type="text"
-                className="dash-input"
-                placeholder="e.g. Interactive Navbar"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                disabled={creating}
-                maxLength={80}
-                autoComplete="off"
-              />
-            </div>
-
-            <div className="visibility-section">
-              <div className="visibility-row">
-                <span className="create-field-label">Visibility</span>
-                <div className="seg-toggle" role="group" aria-label="Visibility">
-                  <button
-                    type="button"
-                    aria-pressed={!isPublic}
-                    className={`seg-btn ${!isPublic ? "active" : ""}`}
-                    onClick={() => setIsPublic(false)}
-                    disabled={creating}
-                  >
-                    Private
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={isPublic}
-                    className={`seg-btn ${isPublic ? "active" : ""}`}
-                    onClick={() => setIsPublic(true)}
-                    disabled={creating}
-                  >
-                    Public
-                  </button>
-                </div>
-              </div>
-              <p className="create-field-hint">
-                {isPublic
-                  ? "Anyone with the project link can access this project."
-                  : "Only you can access this project."}
-              </p>
-            </div>
-
-            <div className="create-modal-actions">
-              <button
-                type="button"
-                className="tool-btn modal-cancel-btn"
-                onClick={closeModal}
-                disabled={creating}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="dash-primary-btn"
-                disabled={creating || !isNameValid}
-              >
-                {creating && <span className="btn-spinner" aria-hidden="true" />}
-                {creating ? "Creating..." : "Create Project"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-}
