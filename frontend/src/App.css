@@ -604,6 +604,31 @@
   flex-shrink: 0;
 }
 
+.ide-page .ide-autorun-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.ide-page .ide-autorun-btn .autorun-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #52525b;
+  transition: background-color 0.15s ease;
+}
+
+.ide-page .ide-autorun-btn.is-on {
+  color: var(--light);
+  background: var(--surface-2);
+  border-color: #52525b;
+}
+
+.ide-page .ide-autorun-btn.is-on .autorun-dot {
+  background: #22c55e;
+}
+
 .ide-page .ide-menu-wrap {
   position: relative;
   display: inline-flex;
