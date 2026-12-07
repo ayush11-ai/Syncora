@@ -1870,7 +1870,7 @@
 
 .dashboard-page .create-modal-card {
   width: 100%;
-  max-width: 420px;
+  max-width: 456px;
   background: var(--surface);
   border: 1px solid #2e2e32;
   border-radius: 12px;
@@ -1907,6 +1907,53 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--light);
+}
+
+.dashboard-page .template-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.dashboard-page .template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--dark);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.dashboard-page .template-card:hover:not(:disabled):not(.active) {
+  border-color: #3f3f46;
+  background: var(--surface-2);
+}
+
+.dashboard-page .template-card.active {
+  border-color: var(--light);
+  background: var(--surface-2);
+}
+
+.dashboard-page .template-card:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dashboard-page .template-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--light);
+}
+
+.dashboard-page .template-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #8e8e98;
 }
 
 .dashboard-page .dash-input {
@@ -2060,7 +2107,8 @@
     justify-content: center;
   }
 
-  .dashboard-page .dash-grid {
+  .dashboard-page .dash-grid,
+  .dashboard-page .template-grid {
     grid-template-columns: 1fr;
   }
 }

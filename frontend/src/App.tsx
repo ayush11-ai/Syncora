@@ -16,6 +16,7 @@ import {
   type LayoutMode,
   type UserProfile,
 } from "./utils/constants";
+import { exportAsHtml, exportAsZip } from "./utils/exportProject";
 import { getProject, updateProject, type PublicAccess } from "./utils/workspaceApi";
 
 type Weights = [number, number, number];
@@ -268,6 +269,16 @@ export default function App() {
       localStorage.setItem("syncora_auto_run", String(next));
       return next;
     });
+  };
+
+  const handleExportHtml = () => {
+    exportAsHtml(projectTitle, code);
+    setOpenMenu(null);
+  };
+
+  const handleExportZip = () => {
+    exportAsZip(projectTitle, code);
+    setOpenMenu(null);
   };
 
   const run = useCallback(() => {
@@ -639,6 +650,26 @@ export default function App() {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="pop-section">
+                  <div className="pop-title">Export</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ide-menu-item"
+                    onClick={handleExportHtml}
+                  >
+                    <span>Download Single .html</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ide-menu-item"
+                    onClick={handleExportZip}
+                  >
+                    <span>Download .zip Bundle</span>
+                  </button>
                 </div>
 
                 <div className="pop-section">
