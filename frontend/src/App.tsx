@@ -46,6 +46,7 @@ const SAVE_LABELS: Record<SaveStatus, string> = {
 
 const CONSOLE_LEVELS = new Set<ConsoleLevel>(["log", "info", "warn", "error"]);
 const MAX_CONSOLE_LOGS = 200;
+const AUTO_RUN_DELAY_MS = 600;
 
 const IS_MAC = /Mac/i.test(navigator.platform);
 const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
@@ -146,6 +147,9 @@ export default function App() {
 
   const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [autoRun, setAutoRun] = useState(
+    () => localStorage.getItem("syncora_auto_run") === "true"
+  );
 
   const [splitRatio, setSplitRatio] = useState(40);
   const [quadRowRatio, setQuadRowRatio] = useState(50);
@@ -258,6 +262,14 @@ export default function App() {
     }
   };
 
+  const toggleAutoRun = () => {
+    setAutoRun((prev) => {
+      const next = !prev;
+      localStorage.setItem("syncora_auto_run", String(next));
+      return next;
+    });
+  };
+
   const run = useCallback(() => {
     setConsoleLogs([]);
     setSrcDoc(buildDocument(code));
@@ -337,6 +349,20 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [run]);
+
+  useEffect(() => {
+    if (!autoRun || !token || !activeProjectId) return;
+    const nextDoc = buildDocument(code);
+    if (nextDoc === srcDoc) return;
+
+    const timer = window.setTimeout(() => {
+      setConsoleLogs([]);
+      setSrcDoc(nextDoc);
+      setRunKey((k) => k + 1);
+    }, AUTO_RUN_DELAY_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [autoRun, code, srcDoc, token, activeProjectId]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -480,7 +506,6 @@ export default function App() {
   return (
     <div className={`app ide-page ${dragging ? "no-select" : ""}`}>
       <nav className="topnav ide-nav">
-        {/* Left: Project Identity */}
         <div className="ide-nav-left">
           <button
             type="button"
@@ -513,7 +538,6 @@ export default function App() {
           </span>
         </div>
 
-        {/* Middle: Collaboration */}
         <div className="ide-nav-center">
           <CollaboratorsMenu
             peers={peers}
@@ -525,7 +549,6 @@ export default function App() {
           />
         </div>
 
-        {/* Right: Primary Actions + Secondary Menus */}
         <div className="ide-nav-right">
           <button
             type="button"
@@ -550,6 +573,21 @@ export default function App() {
 
           <button
             type="button"
+            className={`tool-btn ide-action-btn ide-autorun-btn ${autoRun ? "is-on" : ""}`}
+            onClick={toggleAutoRun}
+            aria-pressed={autoRun}
+            title={
+              autoRun
+                ? "Auto-Run is on (updates 600ms after typing stops)"
+                : "Turn on Auto-Run to refresh preview automatically"
+            }
+          >
+            <span className="autorun-dot" aria-hidden="true" />
+            <span>Auto</span>
+          </button>
+
+          <button
+            type="button"
             className="run-btn ide-run-btn"
             onClick={run}
             title={`Run preview (${IS_MAC ? "⌘" : "Ctrl"} + Enter)`}
@@ -562,7 +600,6 @@ export default function App() {
 
           <span className="ide-nav-divider" aria-hidden="true" />
 
-          {/* More Menu */}
           <div className="ide-menu-wrap">
             <button
               type="button"
@@ -640,7 +677,6 @@ export default function App() {
             )}
           </div>
 
-          {/* Account Menu */}
           <div className="ide-menu-wrap">
             <button
               type="button"
