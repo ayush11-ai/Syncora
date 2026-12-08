@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
-import type { Lang, UserProfile } from "../utils/constants";
+import { API_BASE_URL as API_BASE, type Lang, type UserProfile } from "../utils/constants";
 
 export interface PeerUser {
   clientId: number;
@@ -9,7 +9,6 @@ export interface PeerUser {
   color: string;
 }
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const WS_BASE = API_BASE.replace(/^http/, "ws") + "/collab";
 const COLORS = ["#38bdf8", "#a78bfa", "#34d399", "#fbbf24", "#fb7185", "#f97316"];
 
