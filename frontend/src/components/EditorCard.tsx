@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
-import { MonacoBinding } from "y-monaco";
 import type { EditorConfig } from "../utils/constants";
+
+type MonacoInstance = Parameters<BeforeMount>[0];
+type StandaloneEditor = Parameters<OnMount>[0];
 
 const defineTheme: BeforeMount = (monaco) => {
   monaco.editor.defineTheme("syncora-dark", {
@@ -56,7 +58,10 @@ export default function EditorCard({
   onMinimize,
 }: EditorCardProps) {
   const { id, label, file } = config;
-  const [editor, setEditor] = useState<Parameters<OnMount>[0] | null>(null);
+  const [editorState, setEditorState] = useState<{
+    editor: StandaloneEditor;
+    monaco: MonacoInstance;
+  } | null>(null);
 
   const options = useMemo(
     () => ({ ...EDITOR_OPTIONS, readOnly, domReadOnly: readOnly }),
@@ -64,41 +69,149 @@ export default function EditorCard({
   );
 
   useEffect(() => {
-    if (!editor || !yText || !awareness) return;
+    if (!editorState || !yText) return;
+    const { editor, monaco } = editorState;
     const model = editor.getModel();
     if (!model) return;
 
-    const stripCrFromYText = () => {
-      const raw = yText.toString();
-      if (!raw.includes("\r") || !yText.doc) return;
+    const LOCAL_ORIGIN = { source: "monaco-local" };
+    let isApplyingRemote = false;
+
+    const ensureLf = () => {
+      if (model.getEOL() !== "\n") {
+        model.setEOL(monaco.editor.EndOfLineSequence.LF);
+      }
+    };
+
+    ensureLf();
+
+    const initialText = yText.toString().replace(/\r\n?/g, "\n");
+    if (yText.toString() !== initialText && yText.doc) {
       yText.doc.transact(() => {
         yText.delete(0, yText.length);
-        yText.insert(0, raw.replace(/\r\n?/g, "\n"));
-      });
-    };
+        yText.insert(0, initialText);
+      }, LOCAL_ORIGIN);
+    }
 
-    stripCrFromYText();
-    model.setEOL(0);
+    if (model.getValue() !== initialText) {
+      isApplyingRemote = true;
+      model.setValue(initialText);
+      ensureLf();
+      isApplyingRemote = false;
+    }
 
-    const binding = new MonacoBinding(yText, model, new Set([editor]), awareness);
-    model.setEOL(0);
+    const contentDisposable = model.onDidChangeContent((event) => {
+      if (isApplyingRemote || !yText.doc) return;
 
-    const yObserver = () => {
-      stripCrFromYText();
-      if (model.getEOL() !== "\n") model.setEOL(0);
-    };
-    yText.observe(yObserver);
+      yText.doc.transact(() => {
+        const sorted = [...event.changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
+        for (const change of sorted) {
+          const cleanText = change.text.replace(/\r\n?/g, "\n");
+          if (change.rangeLength > 0) {
+            yText.delete(change.rangeOffset, change.rangeLength);
+          }
+          if (cleanText.length > 0) {
+            yText.insert(change.rangeOffset, cleanText);
+          }
+        }
 
-    const eolGuard = model.onDidChangeOptions(() => {
-      if (model.getEOL() !== "\n") model.setEOL(0);
+        // Reconcile if mobile IME composition emitted overlapping change offsets
+        const modelText = model.getValue().replace(/\r\n?/g, "\n");
+        const currentY = yText.toString();
+        if (currentY !== modelText) {
+          let prefix = 0;
+          while (
+            prefix < currentY.length &&
+            prefix < modelText.length &&
+            currentY[prefix] === modelText[prefix]
+          ) {
+            prefix++;
+          }
+          let suffix = 0;
+          while (
+            suffix < currentY.length - prefix &&
+            suffix < modelText.length - prefix &&
+            currentY[currentY.length - 1 - suffix] === modelText[modelText.length - 1 - suffix]
+          ) {
+            suffix++;
+          }
+          const deleteLen = currentY.length - prefix - suffix;
+          const insertStr = modelText.slice(prefix, modelText.length - suffix);
+          if (deleteLen > 0) yText.delete(prefix, deleteLen);
+          if (insertStr.length > 0) yText.insert(prefix, insertStr);
+        }
+      }, LOCAL_ORIGIN);
     });
 
-    return () => {
-      yText.unobserve(yObserver);
-      eolGuard.dispose();
-      binding.destroy();
+    const yObserver = (event: Y.YTextEvent, transaction: Y.Transaction) => {
+      if (transaction.origin === LOCAL_ORIGIN) return;
+
+      isApplyingRemote = true;
+      try {
+        const savedSelections = editor.getSelections();
+        let index = 0;
+
+        for (const op of event.delta) {
+          if (typeof op.retain === "number") {
+            index += op.retain;
+          } else if (typeof op.insert === "string") {
+            const cleanInsert = op.insert.replace(/\r\n?/g, "\n");
+            const pos = model.getPositionAt(index);
+            const range = new monaco.Range(
+              pos.lineNumber,
+              pos.column,
+              pos.lineNumber,
+              pos.column
+            );
+            model.applyEdits([{ range, text: cleanInsert, forceMoveMarkers: true }]);
+            index += cleanInsert.length;
+          } else if (typeof op.delete === "number") {
+            const startPos = model.getPositionAt(index);
+            const endPos = model.getPositionAt(index + op.delete);
+            const range = new monaco.Range(
+              startPos.lineNumber,
+              startPos.column,
+              endPos.lineNumber,
+              endPos.column
+            );
+            model.applyEdits([{ range, text: "", forceMoveMarkers: true }]);
+          }
+        }
+
+        const expected = yText.toString().replace(/\r\n?/g, "\n");
+        if (model.getValue() !== expected) {
+          model.setValue(expected);
+        }
+        ensureLf();
+
+        if (savedSelections && savedSelections.length > 0) {
+          editor.setSelections(savedSelections);
+        }
+      } finally {
+        isApplyingRemote = false;
+      }
     };
-  }, [editor, yText, awareness]);
+
+    yText.observe(yObserver);
+
+    const cursorDisposable = editor.onDidChangeCursorSelection((e) => {
+      if (!awareness) return;
+      awareness.setLocalStateField("cursor", {
+        lang: id,
+        lineNumber: e.selection.positionLineNumber,
+        column: e.selection.positionColumn,
+      });
+    });
+
+    const eolDisposable = model.onDidChangeOptions(ensureLf);
+
+    return () => {
+      contentDisposable.dispose();
+      cursorDisposable.dispose();
+      eolDisposable.dispose();
+      yText.unobserve(yObserver);
+    };
+  }, [editorState, yText, awareness, id]);
 
   return (
     <section className="box">
@@ -144,11 +257,7 @@ export default function EditorCard({
           value={yText ? undefined : value}
           theme="syncora-dark"
           beforeMount={defineTheme}
-          onMount={(ed, monaco) => {
-            const model = ed.getModel();
-            if (model) model.setEOL(monaco.editor.EndOfLineSequence.LF);
-            setEditor(ed);
-          }}
+          onMount={(editor, monaco) => setEditorState({ editor, monaco })}
           onChange={yText ? undefined : (v) => onChange(v ?? "")}
           options={options}
         />
