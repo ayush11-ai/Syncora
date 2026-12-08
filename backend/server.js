@@ -77,7 +77,7 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.use("/api/auth", authLimiter, authRoutes);
+app.use("/api/auth", authRoutes);
 app.use("/api/workspace", apiLimiter, workspaceRoutes);
 
 app.use((err, _req, res, next) => {
