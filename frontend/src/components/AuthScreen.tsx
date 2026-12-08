@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { API_BASE_URL, type AuthMode, type UserProfile } from "../utils/constants";
 
+const AUTH_API_URL = `${API_BASE_URL}/api/auth`;
+
 interface AuthScreenProps {
   onAuthenticated: (token: string, user: UserProfile) => void;
 }
@@ -102,7 +104,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
 
     try {
       if (!isSignIn) {
-        const response = await fetch(`${API_BASE_URL}/register`, {
+        const response = await fetch(`${AUTH_API_URL}/register`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password, confirmPassword }),
@@ -118,7 +120,7 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
         setShowConfirm(false);
         setSuccessMessage("Account created. Sign in to open your workspace.");
       } else {
-        const response = await fetch(`${API_BASE_URL}/login`, {
+        const response = await fetch(`${AUTH_API_URL}/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ email, password }),
