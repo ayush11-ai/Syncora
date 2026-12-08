@@ -68,27 +68,33 @@ export default function EditorCard({
     const model = editor.getModel();
     if (!model) return;
 
-    model.setEOL(0);
-
-    const currentYText = yText.toString();
-    if (currentYText.includes("\r") && yText.doc) {
+    const stripCrFromYText = () => {
+      const raw = yText.toString();
+      if (!raw.includes("\r") || !yText.doc) return;
       yText.doc.transact(() => {
-        const normalized = currentYText.replace(/\r\n?/g, "\n");
         yText.delete(0, yText.length);
-        yText.insert(0, normalized);
+        yText.insert(0, raw.replace(/\r\n?/g, "\n"));
       });
-    }
+    };
+
+    stripCrFromYText();
+    model.setEOL(0);
 
     const binding = new MonacoBinding(yText, model, new Set([editor]), awareness);
     model.setEOL(0);
 
+    const yObserver = () => {
+      stripCrFromYText();
+      if (model.getEOL() !== "\n") model.setEOL(0);
+    };
+    yText.observe(yObserver);
+
     const eolGuard = model.onDidChangeOptions(() => {
-      if (model.getEOL() !== "\n") {
-        model.setEOL(0);
-      }
+      if (model.getEOL() !== "\n") model.setEOL(0);
     });
 
     return () => {
+      yText.unobserve(yObserver);
       eolGuard.dispose();
       binding.destroy();
     };
@@ -140,9 +146,7 @@ export default function EditorCard({
           beforeMount={defineTheme}
           onMount={(ed, monaco) => {
             const model = ed.getModel();
-            if (model) {
-              model.setEOL(monaco.editor.EndOfLineSequence.LF);
-            }
+            if (model) model.setEOL(monaco.editor.EndOfLineSequence.LF);
             setEditor(ed);
           }}
           onChange={yText ? undefined : (v) => onChange(v ?? "")}

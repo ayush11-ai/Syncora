@@ -91,6 +91,19 @@ async function attachCollabServer(httpServer) {
 
     if (savedState && savedState.length > 0) {
       Y.applyUpdate(doc, savedState);
+      let hadCr = false;
+      doc.transact(() => {
+        ["html", "css", "javascript"].forEach((lang) => {
+          const yText = doc.getText(lang);
+          const text = yText.toString();
+          if (text.includes("\r")) {
+            hadCr = true;
+            yText.delete(0, yText.length);
+            yText.insert(0, normalizeLf(text));
+          }
+        });
+      });
+      if (hadCr) persistRoom(roomId, doc);
     } else {
       doc.transact(() => {
         if (workspace.html) doc.getText("html").insert(0, normalizeLf(workspace.html));
