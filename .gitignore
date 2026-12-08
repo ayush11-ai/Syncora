@@ -5,7 +5,9 @@ backend/node_modules/
 
 # Environment files
 .env*
-*.env
+.env
+.env.*
+!.env.example
 
 # Build outputs
 dist/
