@@ -68,8 +68,32 @@ export default function EditorCard({
     const model = editor.getModel();
     if (!model) return;
 
+    // Force LF (\n) so character offsets match across Windows, Mac, Linux, and Mobile
+    model.setEOL(0);
+
+    // Strip any legacy \r\n stored in Yjs from earlier Windows sessions
+    const currentYText = yText.toString();
+    if (currentYText.includes("\r") && yText.doc) {
+      yText.doc.transact(() => {
+        const normalized = currentYText.replace(/\r\n?/g, "\n");
+        yText.delete(0, yText.length);
+        yText.insert(0, normalized);
+      });
+    }
+
     const binding = new MonacoBinding(yText, model, new Set([editor]), awareness);
-    return () => binding.destroy();
+    model.setEOL(0);
+
+    const eolGuard = model.onDidChangeOptions(() => {
+      if (model.getEndOfLine() !== "\n") {
+        model.setEOL(0);
+      }
+    });
+
+    return () => {
+      eolGuard.dispose();
+      binding.destroy();
+    };
   }, [editor, yText, awareness]);
 
   return (
@@ -116,7 +140,13 @@ export default function EditorCard({
           value={yText ? undefined : value}
           theme="syncora-dark"
           beforeMount={defineTheme}
-          onMount={(ed) => setEditor(ed)}
+          onMount={(ed, monaco) => {
+            const model = ed.getModel();
+            if (model) {
+              model.setEOL(monaco.editor.EndOfLineSequence.LF);
+            }
+            setEditor(ed);
+          }}
           onChange={yText ? undefined : (v) => onChange(v ?? "")}
           options={options}
         />

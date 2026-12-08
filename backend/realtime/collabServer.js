@@ -8,6 +8,10 @@ const PERSIST_DEBOUNCE_MS = 1500;
 const MAX_WS_PAYLOAD_BYTES = 512 * 1024;
 const rooms = new Map();
 
+function normalizeLf(str) {
+  return typeof str === "string" ? str.replace(/\r\n?/g, "\n") : "";
+}
+
 function send(ws, payload) {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(payload, (err) => {
@@ -64,9 +68,9 @@ async function attachCollabServer(httpServer) {
     try {
       await Workspace.findByIdAndUpdate(roomId, {
         yjsState: Buffer.from(Y.encodeStateAsUpdate(doc)),
-        html: doc.getText("html").toString(),
-        css: doc.getText("css").toString(),
-        javascript: doc.getText("javascript").toString(),
+        html: normalizeLf(doc.getText("html").toString()),
+        css: normalizeLf(doc.getText("css").toString()),
+        javascript: normalizeLf(doc.getText("javascript").toString()),
       });
     } catch (err) {
       console.error("Failed to persist Yjs room:", err.message);
@@ -89,9 +93,11 @@ async function attachCollabServer(httpServer) {
       Y.applyUpdate(doc, savedState);
     } else {
       doc.transact(() => {
-        if (workspace.html) doc.getText("html").insert(0, workspace.html);
-        if (workspace.css) doc.getText("css").insert(0, workspace.css);
-        if (workspace.javascript) doc.getText("javascript").insert(0, workspace.javascript);
+        if (workspace.html) doc.getText("html").insert(0, normalizeLf(workspace.html));
+        if (workspace.css) doc.getText("css").insert(0, normalizeLf(workspace.css));
+        if (workspace.javascript) {
+          doc.getText("javascript").insert(0, normalizeLf(workspace.javascript));
+        }
       });
       persistRoom(roomId, doc);
     }
@@ -102,7 +108,6 @@ async function attachCollabServer(httpServer) {
     }
 
     const awareness = new awarenessProtocol.Awareness(doc);
-    // Clear the server's own Y.Doc awareness state so it never appears as a phantom "Guest"
     awareness.setLocalState(null);
 
     const room = {
