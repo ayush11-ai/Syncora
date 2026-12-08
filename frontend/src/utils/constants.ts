@@ -25,7 +25,7 @@ export const EDITORS: EditorConfig[] = [
 ];
 
 export const DEFAULT_HTML = `<div class="box-card">
-  <h2>Welcome to Syncora ✨</h2>
+  <h2>Welcome to Syncora </h2>
   <p>Collaborative coding made effortless.</p>
   <button id="cta">Get Started</button>
 </div>`;
