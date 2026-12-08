@@ -77,8 +77,12 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-app.use("/api/auth", authRoutes);
+app.use("/api/auth", authLimiter, authRoutes);
 app.use("/api/workspace", apiLimiter, workspaceRoutes);
+
+app.use((_req, res) => {
+  res.status(404).json({ message: "API route not found" });
+});
 
 app.use((err, _req, res, next) => {
   if (err?.type === "entity.too.large") {
