@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
 import type * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
+import type { editor as MonacoEditor } from "monaco-editor";
 import type { EditorConfig } from "../utils/constants";
 
 type MonacoInstance = Parameters<BeforeMount>[0];
@@ -104,45 +105,37 @@ export default function EditorCard({
       isApplyingRemote = false;
     }
 
-    const contentDisposable = model.onDidChangeContent((event) => {
+    const contentDisposable = model.onDidChangeContent(() => {
       if (isApplyingRemote || !yText.doc) return;
 
-      yText.doc.transact(() => {
-        const sorted = [...event.changes].sort((a, b) => b.rangeOffset - a.rangeOffset);
-        for (const change of sorted) {
-          const cleanText = change.text.replace(/\r\n?/g, "\n");
-          if (change.rangeLength > 0) {
-            yText.delete(change.rangeOffset, change.rangeLength);
-          }
-          if (cleanText.length > 0) {
-            yText.insert(change.rangeOffset, cleanText);
-          }
-        }
+      const modelText = model.getValue().replace(/\r\n?/g, "\n");
+      const currentY = yText.toString();
+      if (currentY === modelText) return;
 
-        const modelText = model.getValue().replace(/\r\n?/g, "\n");
-        const currentY = yText.toString();
-        if (currentY !== modelText) {
-          let prefix = 0;
-          while (
-            prefix < currentY.length &&
-            prefix < modelText.length &&
-            currentY[prefix] === modelText[prefix]
-          ) {
-            prefix++;
-          }
-          let suffix = 0;
-          while (
-            suffix < currentY.length - prefix &&
-            suffix < modelText.length - prefix &&
-            currentY[currentY.length - 1 - suffix] === modelText[modelText.length - 1 - suffix]
-          ) {
-            suffix++;
-          }
-          const deleteLen = currentY.length - prefix - suffix;
-          const insertStr = modelText.slice(prefix, modelText.length - suffix);
-          if (deleteLen > 0) yText.delete(prefix, deleteLen);
-          if (insertStr.length > 0) yText.insert(prefix, insertStr);
-        }
+      let prefix = 0;
+      while (
+        prefix < currentY.length &&
+        prefix < modelText.length &&
+        currentY[prefix] === modelText[prefix]
+      ) {
+        prefix++;
+      }
+
+      let suffix = 0;
+      while (
+        suffix < currentY.length - prefix &&
+        suffix < modelText.length - prefix &&
+        currentY[currentY.length - 1 - suffix] === modelText[modelText.length - 1 - suffix]
+      ) {
+        suffix++;
+      }
+
+      const deleteLen = currentY.length - prefix - suffix;
+      const insertStr = modelText.slice(prefix, modelText.length - suffix);
+
+      yText.doc.transact(() => {
+        if (deleteLen > 0) yText.delete(prefix, deleteLen);
+        if (insertStr.length > 0) yText.insert(prefix, insertStr);
       }, LOCAL_ORIGIN);
     });
 
@@ -151,37 +144,51 @@ export default function EditorCard({
 
       isApplyingRemote = true;
       try {
+        ensureLf();
         if (normalizeYText()) {
           model.setValue(yText.toString());
           ensureLf();
           return;
         }
 
+        const edits: MonacoEditor.IIdentifiedSingleEditOperation[] = [];
         let index = 0;
+
         for (const op of event.delta) {
           if (typeof op.retain === "number") {
             index += op.retain;
-          } else if (typeof op.insert === "string") {
-            const pos = model.getPositionAt(index);
-            const range = new monaco.Range(
-              pos.lineNumber,
-              pos.column,
-              pos.lineNumber,
-              pos.column
-            );
-            model.applyEdits([{ range, text: op.insert, forceMoveMarkers: true }]);
-            index += op.insert.length;
           } else if (typeof op.delete === "number") {
             const startPos = model.getPositionAt(index);
             const endPos = model.getPositionAt(index + op.delete);
-            const range = new monaco.Range(
-              startPos.lineNumber,
-              startPos.column,
-              endPos.lineNumber,
-              endPos.column
-            );
-            model.applyEdits([{ range, text: "", forceMoveMarkers: true }]);
+            edits.push({
+              range: new monaco.Range(
+                startPos.lineNumber,
+                startPos.column,
+                endPos.lineNumber,
+                endPos.column
+              ),
+              text: "",
+              forceMoveMarkers: true,
+            });
+            index += op.delete;
+          } else if (typeof op.insert === "string") {
+            const cleanInsert = op.insert.replace(/\r\n?/g, "\n");
+            const pos = model.getPositionAt(index);
+            edits.push({
+              range: new monaco.Range(
+                pos.lineNumber,
+                pos.column,
+                pos.lineNumber,
+                pos.column
+              ),
+              text: cleanInsert,
+              forceMoveMarkers: true,
+            });
           }
+        }
+
+        if (edits.length > 0) {
+          model.applyEdits(edits);
         }
 
         const expected = yText.toString();
