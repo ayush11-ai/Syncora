@@ -83,16 +83,20 @@ export default function EditorCard({
       }
     };
 
-    ensureLf();
-
-    const initialText = yText.toString().replace(/\r\n?/g, "\n");
-    if (yText.toString() !== initialText && yText.doc) {
+    const normalizeYText = (): boolean => {
+      const raw = yText.toString();
+      if (!raw.includes("\r") || !yText.doc) return false;
       yText.doc.transact(() => {
         yText.delete(0, yText.length);
-        yText.insert(0, initialText);
+        yText.insert(0, raw.replace(/\r\n?/g, "\n"));
       }, LOCAL_ORIGIN);
-    }
+      return true;
+    };
 
+    ensureLf();
+    normalizeYText();
+
+    const initialText = yText.toString();
     if (model.getValue() !== initialText) {
       isApplyingRemote = true;
       model.setValue(initialText);
@@ -115,7 +119,6 @@ export default function EditorCard({
           }
         }
 
-        // Reconcile if mobile IME composition emitted overlapping change offsets
         const modelText = model.getValue().replace(/\r\n?/g, "\n");
         const currentY = yText.toString();
         if (currentY !== modelText) {
@@ -148,14 +151,17 @@ export default function EditorCard({
 
       isApplyingRemote = true;
       try {
-        const savedSelections = editor.getSelections();
-        let index = 0;
+        if (normalizeYText()) {
+          model.setValue(yText.toString());
+          ensureLf();
+          return;
+        }
 
+        let index = 0;
         for (const op of event.delta) {
           if (typeof op.retain === "number") {
             index += op.retain;
           } else if (typeof op.insert === "string") {
-            const cleanInsert = op.insert.replace(/\r\n?/g, "\n");
             const pos = model.getPositionAt(index);
             const range = new monaco.Range(
               pos.lineNumber,
@@ -163,8 +169,8 @@ export default function EditorCard({
               pos.lineNumber,
               pos.column
             );
-            model.applyEdits([{ range, text: cleanInsert, forceMoveMarkers: true }]);
-            index += cleanInsert.length;
+            model.applyEdits([{ range, text: op.insert, forceMoveMarkers: true }]);
+            index += op.insert.length;
           } else if (typeof op.delete === "number") {
             const startPos = model.getPositionAt(index);
             const endPos = model.getPositionAt(index + op.delete);
@@ -178,14 +184,18 @@ export default function EditorCard({
           }
         }
 
-        const expected = yText.toString().replace(/\r\n?/g, "\n");
+        const expected = yText.toString();
         if (model.getValue() !== expected) {
+          const sel = editor.getSelection();
+          const startOffset = sel ? model.getOffsetAt(sel.getStartPosition()) : 0;
+          const endOffset = sel ? model.getOffsetAt(sel.getEndPosition()) : 0;
           model.setValue(expected);
-        }
-        ensureLf();
-
-        if (savedSelections && savedSelections.length > 0) {
-          editor.setSelections(savedSelections);
+          ensureLf();
+          if (sel) {
+            const s = model.getPositionAt(Math.min(startOffset, expected.length));
+            const e = model.getPositionAt(Math.min(endOffset, expected.length));
+            editor.setSelection(new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column));
+          }
         }
       } finally {
         isApplyingRemote = false;
@@ -257,7 +267,10 @@ export default function EditorCard({
           value={yText ? undefined : value}
           theme="syncora-dark"
           beforeMount={defineTheme}
-          onMount={(editor, monaco) => setEditorState({ editor, monaco })}
+          onMount={(editor, monaco) => {
+            editor.getModel()?.setEOL(monaco.editor.EndOfLineSequence.LF);
+            setEditorState({ editor, monaco });
+          }}
           onChange={yText ? undefined : (v) => onChange(v ?? "")}
           options={options}
         />
