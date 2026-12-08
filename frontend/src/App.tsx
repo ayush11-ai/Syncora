@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import "./App.css";
 import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
+import OnboardingScreen from "./components/OnboardingScreen";
 import EditorCard from "./components/EditorCard";
 import ConsolePanel, { type ConsoleEntry, type ConsoleLevel } from "./components/ConsolePanel";
 import { CollaboratorsMenu } from "./components/CollaboratorsMenu";
@@ -22,6 +24,10 @@ import { getProject, updateProject, type PublicAccess } from "./utils/workspaceA
 type Weights = [number, number, number];
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 type NavMenu = "more" | "account" | null;
+type TransitionDir = "forward" | "backward";
+type ViewTransitionDoc = Document & {
+  startViewTransition?: (cb: () => void) => { finished: Promise<void> };
+};
 
 const DEFAULT_CODE: Record<Lang, string> = {
   html: DEFAULT_HTML,
@@ -48,6 +54,9 @@ const SAVE_LABELS: Record<SaveStatus, string> = {
 const CONSOLE_LEVELS = new Set<ConsoleLevel>(["log", "info", "warn", "error"]);
 const MAX_CONSOLE_LOGS = 200;
 const AUTO_RUN_DELAY_MS = 600;
+const SUPPORTS_VIEW_TRANSITION =
+  typeof document !== "undefined" &&
+  typeof (document as ViewTransitionDoc).startViewTransition === "function";
 
 const IS_MAC = /Mac/i.test(navigator.platform);
 const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
@@ -129,9 +138,14 @@ function formatTime(): string {
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem("syncora_token"));
   const [user, setUser] = useState<UserProfile | null>(getStoredUser);
+  const [onboarded, setOnboarded] = useState(
+    () => localStorage.getItem("syncora_onboarded") === "true" || Boolean(localStorage.getItem("syncora_token"))
+  );
+  const [showTour, setShowTour] = useState(false);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(
     () => new URLSearchParams(window.location.search).get("room") || localStorage.getItem("syncora_active_project")
   );
+  const [projectLoading, setProjectLoading] = useState(false);
 
   const [projectTitle, setProjectTitle] = useState("Untitled Project");
   const [isPublic, setIsPublic] = useState(false);
@@ -161,8 +175,40 @@ export default function App() {
   const stackRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const nextLogId = useRef(1);
+  const transitionIdRef = useRef(0);
 
   const isReadOnly = !isOwner && publicAccess === "view";
+
+  const runTransition = useCallback((action: () => void, dir: TransitionDir = "forward") => {
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const startVT = (document as ViewTransitionDoc).startViewTransition?.bind(document);
+
+    if (!startVT || reducedMotion) {
+      action();
+      return;
+    }
+
+    const id = ++transitionIdRef.current;
+    document.documentElement.dataset.transition = dir;
+    const transition = startVT(() => {
+      flushSync(action);
+    });
+
+    transition.finished
+      .catch(() => {})
+      .finally(() => {
+        if (transitionIdRef.current === id) {
+          delete document.documentElement.dataset.transition;
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    if (token) {
+      localStorage.setItem("syncora_onboarded", "true");
+      setOnboarded(true);
+    }
+  }, [token]);
 
   const onRemoteCode = useCallback((lang: Lang, value: string) => {
     setCode((prev) => (prev[lang] === value ? prev : { ...prev, [lang]: value }));
@@ -211,37 +257,72 @@ export default function App() {
     return () => meta.unobserve(syncMeta);
   }, [doc]);
 
-  const clearActiveRoom = () => {
+  const resetRoomState = useCallback(() => {
     localStorage.removeItem("syncora_active_project");
     window.history.replaceState({}, "", window.location.pathname);
     setActiveProjectId(null);
     setSaveStatus("idle");
     setOpenMenu(null);
     setConsoleLogs([]);
+  }, []);
+
+  const clearActiveRoom = () => {
+    runTransition(resetRoomState, "backward");
   };
 
   const handleAuth = (newToken: string, profile: UserProfile) => {
-    localStorage.setItem("syncora_token", newToken);
-    localStorage.setItem("syncora_user", JSON.stringify(profile));
-    setToken(newToken);
-    setUser(profile);
+    runTransition(() => {
+      localStorage.setItem("syncora_token", newToken);
+      localStorage.setItem("syncora_user", JSON.stringify(profile));
+      localStorage.setItem("syncora_onboarded", "true");
+      setToken(newToken);
+      setUser(profile);
+      setOnboarded(true);
+    }, "forward");
+  };
+
+  const handleCompleteOnboarding = useCallback(() => {
+    runTransition(
+      () => {
+        if (showTour) {
+          setShowTour(false);
+        } else {
+          localStorage.setItem("syncora_onboarded", "true");
+          setOnboarded(true);
+        }
+      },
+      showTour ? "backward" : "forward"
+    );
+  }, [runTransition, showTour]);
+
+  const handleReplayOnboarding = () => {
+    runTransition(() => {
+      setOpenMenu(null);
+      setShowTour(true);
+    }, "forward");
   };
 
   const handleOpenProject = (id: string) => {
-    localStorage.setItem("syncora_active_project", id);
-    setActiveProjectId(id);
-    setSaveStatus("idle");
-    setConsoleLogs([]);
+    runTransition(() => {
+      localStorage.setItem("syncora_active_project", id);
+      setProjectLoading(true);
+      setActiveProjectId(id);
+      setSaveStatus("idle");
+      setConsoleLogs([]);
+    }, "forward");
   };
 
   const handleSignOut = () => {
-    localStorage.removeItem("syncora_token");
-    localStorage.removeItem("syncora_user");
-    clearActiveRoom();
-    setToken(null);
-    setUser(null);
-    setCode(DEFAULT_CODE);
-    setSrcDoc(buildDocument(DEFAULT_CODE));
+    runTransition(() => {
+      localStorage.removeItem("syncora_token");
+      localStorage.removeItem("syncora_user");
+      resetRoomState();
+      setShowTour(false);
+      setToken(null);
+      setUser(null);
+      setCode(DEFAULT_CODE);
+      setSrcDoc(buildDocument(DEFAULT_CODE));
+    }, "backward");
   };
 
   const handleCopyLink = () => {
@@ -322,8 +403,12 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!token || !activeProjectId) return;
+    if (!token || !activeProjectId) {
+      setProjectLoading(false);
+      return;
+    }
     let active = true;
+    setProjectLoading(true);
 
     getProject(token, activeProjectId)
       .then(({ workspace, isOwner: owner }) => {
@@ -343,12 +428,13 @@ export default function App() {
         setRunKey((k) => k + 1);
         if (workspace.layout && LAYOUTS.includes(workspace.layout)) setLayout(workspace.layout);
       })
-      .catch(() => active && clearActiveRoom());
+      .catch(() => active && resetRoomState())
+      .finally(() => active && setProjectLoading(false));
 
     return () => {
       active = false;
     };
-  }, [token, activeProjectId]);
+  }, [token, activeProjectId, resetRoomState]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -456,17 +542,15 @@ export default function App() {
     setOpenMenu(null);
   };
 
-  if (!token) return <AuthScreen onAuthenticated={handleAuth} />;
-  if (!activeProjectId) {
-    return (
-      <Dashboard
-        token={token}
-        user={user}
-        onOpenProject={handleOpenProject}
-        onSignOut={handleSignOut}
-      />
-    );
-  }
+  const viewKey = showTour
+    ? "onboarding"
+    : !token && !onboarded && !activeProjectId
+      ? "onboarding"
+      : !token
+        ? "auth"
+        : !activeProjectId
+          ? "dashboard"
+          : "ide";
 
   const editor = (idx: number) => {
     const cfg = EDITORS[idx];
@@ -515,286 +599,318 @@ export default function App() {
   const accountInitial = (user?.email?.[0] || "U").toUpperCase();
 
   return (
-    <div className={`app ide-page ${dragging ? "no-select" : ""}`}>
-      <nav className="topnav ide-nav">
-        <div className="ide-nav-left">
-          <button
-            type="button"
-            className="ide-back-btn"
-            onClick={clearActiveRoom}
-            title="Back to Projects"
-            aria-label="Back to Projects"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M19 12H5M12 19l-7-7 7-7" />
-            </svg>
-            <span className="ide-back-label">Projects</span>
-          </button>
+    <div key={viewKey} className={`page-stage ${SUPPORTS_VIEW_TRANSITION ? "" : "is-entering"}`}>
+      {viewKey === "onboarding" && (
+        <OnboardingScreen
+          isReplay={showTour}
+          onComplete={handleCompleteOnboarding}
+        />
+      )}
 
-          <span className="ide-nav-divider" aria-hidden="true" />
+      {viewKey === "auth" && <AuthScreen onAuthenticated={handleAuth} />}
 
-          <div className="brand-group ide-project-meta">
-            <svg className="nav-logo" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <rect width="24" height="24" rx="5" fill="#fafafa" />
-              <path d="M8.5 7.5 3.5 12l5 4.5M15.5 7.5l5 4.5-5 4.5" stroke="#09090b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-              <path d="m13.5 4.5-5 8h5l-3 7 6-9h-5l2-6z" fill="#09090b" />
-            </svg>
-            <span className="ide-project-title" title={projectTitle}>
-              {projectTitle}
-            </span>
-          </div>
+      {viewKey === "dashboard" && token && (
+        <Dashboard
+          token={token}
+          user={user}
+          onOpenProject={handleOpenProject}
+          onSignOut={handleSignOut}
+        />
+      )}
 
-          <span className={`ide-vis-pill ${isPublic ? "is-public" : ""}`}>
-            {isPublic ? "Public" : "Private"}
-          </span>
-        </div>
+      {viewKey === "ide" && (
+        <div className={`app ide-page ${dragging ? "no-select" : ""}`}>
+          <nav className="topnav ide-nav">
+            <div className="ide-nav-left">
+              <button
+                type="button"
+                className="ide-back-btn"
+                onClick={clearActiveRoom}
+                title="Back to Projects"
+                aria-label="Back to Projects"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 12H5M12 19l-7-7 7-7" />
+                </svg>
+                <span className="ide-back-label">Projects</span>
+              </button>
 
-        <div className="ide-nav-center">
-          <CollaboratorsMenu
-            peers={peers}
-            isConnected={status === "connected"}
-            isPublic={isPublic}
-            isOwner={isOwner}
-            publicAccess={publicAccess}
-            onToggleAccess={handleToggleAccess}
-          />
-        </div>
+              <span className="ide-nav-divider" aria-hidden="true" />
 
-        <div className="ide-nav-right">
-          <button
-            type="button"
-            className="tool-btn ide-action-btn"
-            onClick={handleCopyLink}
-            title="Copy shareable room link"
-          >
-            {copied ? "Copied ✓" : "Share"}
-          </button>
+              <div className="brand-group ide-project-meta">
+                <svg className="nav-logo" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                  <rect width="24" height="24" rx="5" fill="#fafafa" />
+                  <path d="M8.5 7.5 3.5 12l5 4.5M15.5 7.5l5 4.5-5 4.5" stroke="#09090b" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                  <path d="m13.5 4.5-5 8h5l-3 7 6-9h-5l2-6z" fill="#09090b" />
+                </svg>
+                <span className="ide-project-title" title={projectTitle}>
+                  {projectTitle}
+                </span>
+              </div>
 
-          {isOwner && (
-            <button
-              type="button"
-              className="tool-btn ide-action-btn"
-              onClick={handleSave}
-              disabled={saveStatus === "saving"}
-              title="Save workspace"
-            >
-              {SAVE_LABELS[saveStatus]}
-            </button>
-          )}
+              <span className={`ide-vis-pill ${isPublic ? "is-public" : ""}`}>
+                {isPublic ? "Public" : "Private"}
+              </span>
+            </div>
 
-          <button
-            type="button"
-            className={`tool-btn ide-action-btn ide-autorun-btn ${autoRun ? "is-on" : ""}`}
-            onClick={toggleAutoRun}
-            aria-pressed={autoRun}
-            title={
-              autoRun
-                ? "Auto-Run is on (updates 600ms after typing stops)"
-                : "Turn on Auto-Run to refresh preview automatically"
-            }
-          >
-            <span className="autorun-dot" aria-hidden="true" />
-            <span>Auto</span>
-          </button>
+            <div className="ide-nav-center">
+              <CollaboratorsMenu
+                peers={peers}
+                isConnected={status === "connected"}
+                isPublic={isPublic}
+                isOwner={isOwner}
+                publicAccess={publicAccess}
+                onToggleAccess={handleToggleAccess}
+              />
+            </div>
 
-          <button
-            type="button"
-            className="run-btn ide-run-btn"
-            onClick={run}
-            title={`Run preview (${IS_MAC ? "⌘" : "Ctrl"} + Enter)`}
-          >
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M6 4l14 8-14 8V4z" />
-            </svg>
-            <span>Run</span>
-          </button>
+            <div className="ide-nav-right">
+              <button
+                type="button"
+                className="tool-btn ide-action-btn"
+                onClick={handleCopyLink}
+                title="Copy shareable room link"
+              >
+                {copied ? "Copied ✓" : "Share"}
+              </button>
 
-          <span className="ide-nav-divider" aria-hidden="true" />
+              {isOwner && (
+                <button
+                  type="button"
+                  className="tool-btn ide-action-btn"
+                  onClick={handleSave}
+                  disabled={saveStatus === "saving"}
+                  title="Save workspace"
+                >
+                  {SAVE_LABELS[saveStatus]}
+                </button>
+              )}
 
-          <div className="ide-menu-wrap">
-            <button
-              type="button"
-              className={`ide-icon-btn ${openMenu === "more" ? "active" : ""}`}
-              onClick={() => setOpenMenu((m) => (m === "more" ? null : "more"))}
-              aria-label="More workspace options"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "more"}
-              title="Workspace options"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <circle cx="5" cy="12" r="1.75" />
-                <circle cx="12" cy="12" r="1.75" />
-                <circle cx="19" cy="12" r="1.75" />
-              </svg>
-            </button>
+              <button
+                type="button"
+                className={`tool-btn ide-action-btn ide-autorun-btn ${autoRun ? "is-on" : ""}`}
+                onClick={toggleAutoRun}
+                aria-pressed={autoRun}
+                title={
+                  autoRun
+                    ? "Auto-Run is on (updates 600ms after typing stops)"
+                    : "Turn on Auto-Run to refresh preview automatically"
+                }
+              >
+                <span className="autorun-dot" aria-hidden="true" />
+                <span>Auto</span>
+              </button>
 
-            {openMenu === "more" && (
-              <div className="popover-box ide-more-menu" role="menu">
-                <div className="pop-section">
-                  <div className="pop-title">View Layout</div>
-                  <div className="pop-grid">
-                    {LAYOUT_OPTIONS.map((opt) => (
+              <button
+                type="button"
+                className="run-btn ide-run-btn"
+                onClick={run}
+                title={`Run preview (${IS_MAC ? "⌘" : "Ctrl"} + Enter)`}
+              >
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M6 4l14 8-14 8V4z" />
+                </svg>
+                <span>Run</span>
+              </button>
+
+              <span className="ide-nav-divider" aria-hidden="true" />
+
+              <div className="ide-menu-wrap">
+                <button
+                  type="button"
+                  className={`ide-icon-btn ${openMenu === "more" ? "active" : ""}`}
+                  onClick={() => setOpenMenu((m) => (m === "more" ? null : "more"))}
+                  aria-label="More workspace options"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === "more"}
+                  title="Workspace options"
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <circle cx="5" cy="12" r="1.75" />
+                    <circle cx="12" cy="12" r="1.75" />
+                    <circle cx="19" cy="12" r="1.75" />
+                  </svg>
+                </button>
+
+                {openMenu === "more" && (
+                  <div className="popover-box ide-more-menu" role="menu">
+                    <div className="pop-section">
+                      <div className="pop-title">View Layout</div>
+                      <div className="pop-grid">
+                        {LAYOUT_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={layout === opt.id}
+                            className={`pop-opt ${layout === opt.id ? "active" : ""}`}
+                            onClick={() => {
+                              setLayout(opt.id);
+                              setOpenMenu(null);
+                              setSaveStatus("idle");
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="pop-section">
+                      <div className="pop-title">Export</div>
                       <button
-                        key={opt.id}
                         type="button"
-                        role="menuitemradio"
-                        aria-checked={layout === opt.id}
-                        className={`pop-opt ${layout === opt.id ? "active" : ""}`}
-                        onClick={() => {
-                          setLayout(opt.id);
-                          setOpenMenu(null);
-                          setSaveStatus("idle");
-                        }}
+                        role="menuitem"
+                        className="ide-menu-item"
+                        onClick={handleExportHtml}
                       >
-                        {opt.label}
+                        <span>Download Single .html</span>
                       </button>
-                    ))}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ide-menu-item"
+                        onClick={handleExportZip}
+                      >
+                        <span>Download .zip Bundle</span>
+                      </button>
+                    </div>
+
+                    <div className="pop-section">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="ide-menu-item"
+                        onClick={resetSizes}
+                      >
+                        <span>Reset Layout</span>
+                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="ide-menu-item"
+                          onClick={resetCode}
+                        >
+                          <span>Reset Code to Default</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="pop-section">
+                      <div className="pop-title">Keyboard Shortcuts</div>
+                      <div className="ide-shortcut-row">
+                        <span>Run preview</span>
+                        <kbd>{IS_MAC ? "⌘" : "Ctrl"} + Enter</kbd>
+                      </div>
+                      <div className="ide-shortcut-row">
+                        <span>Close menus</span>
+                        <kbd>Esc</kbd>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
+              </div>
 
-                <div className="pop-section">
-                  <div className="pop-title">Export</div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ide-menu-item"
-                    onClick={handleExportHtml}
-                  >
-                    <span>Download Single .html</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ide-menu-item"
-                    onClick={handleExportZip}
-                  >
-                    <span>Download .zip Bundle</span>
-                  </button>
-                </div>
+              <div className="ide-menu-wrap">
+                <button
+                  type="button"
+                  className={`ide-avatar-btn ${openMenu === "account" ? "active" : ""}`}
+                  onClick={() => setOpenMenu((m) => (m === "account" ? null : "account"))}
+                  aria-label="Account menu"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === "account"}
+                  title={user?.email || "Account"}
+                >
+                  {accountInitial}
+                </button>
 
-                <div className="pop-section">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ide-menu-item"
-                    onClick={resetSizes}
-                  >
-                    <span>Reset Layout</span>
-                  </button>
-                  {!isReadOnly && (
+                {openMenu === "account" && (
+                  <div className="popover-box ide-account-menu" role="menu">
+                    {user && (
+                      <div className="ide-account-header">
+                        <span className="ide-account-label">Signed in as</span>
+                        <span className="ide-account-email" title={user.email}>
+                          {user.email}
+                        </span>
+                      </div>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
                       className="ide-menu-item"
-                      onClick={resetCode}
+                      onClick={handleReplayOnboarding}
                     >
-                      <span>Reset Code to Default</span>
+                      Quick tour
                     </button>
-                  )}
-                </div>
-
-                <div className="pop-section">
-                  <div className="pop-title">Keyboard Shortcuts</div>
-                  <div className="ide-shortcut-row">
-                    <span>Run preview</span>
-                    <kbd>{IS_MAC ? "⌘" : "Ctrl"} + Enter</kbd>
-                  </div>
-                  <div className="ide-shortcut-row">
-                    <span>Close menus</span>
-                    <kbd>Esc</kbd>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="ide-menu-wrap">
-            <button
-              type="button"
-              className={`ide-avatar-btn ${openMenu === "account" ? "active" : ""}`}
-              onClick={() => setOpenMenu((m) => (m === "account" ? null : "account"))}
-              aria-label="Account menu"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "account"}
-              title={user?.email || "Account"}
-            >
-              {accountInitial}
-            </button>
-
-            {openMenu === "account" && (
-              <div className="popover-box ide-account-menu" role="menu">
-                {user && (
-                  <div className="ide-account-header">
-                    <span className="ide-account-label">Signed in as</span>
-                    <span className="ide-account-email" title={user.email}>
-                      {user.email}
-                    </span>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ide-menu-item danger"
+                      onClick={handleSignOut}
+                    >
+                      Sign out
+                    </button>
                   </div>
                 )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="ide-menu-item danger"
-                  onClick={handleSignOut}
+              </div>
+            </div>
+
+            {projectLoading && <div className="ide-loading-bar" aria-hidden="true" />}
+          </nav>
+
+          <main ref={workRef} className={`workspace layout-${layout} ${projectLoading ? "is-loading" : ""}`}>
+            {(layout === "stack-left" || isRowTop) && (
+              <>
+                <div
+                  ref={stackRef}
+                  className={isRowTop ? "stack-h" : "stack-v"}
+                  style={isRowTop ? { height: `${splitRatio}%` } : { width: `${splitRatio}%` }}
                 >
-                  Sign out
-                </button>
+                  {EDITORS.map((cfg, idx) => (
+                    <div
+                      key={cfg.id}
+                      className={isRowTop ? "flex-pane-h" : "flex-pane"}
+                      style={{ flex: `${weights[idx]} 1 0%` }}
+                    >
+                      {editor(idx)}
+                      {idx < 2 && (
+                        <div
+                          className={isRowTop ? "drag-v" : "drag-h"}
+                          onPointerDown={(e) => resizeBox(e, idx, isRowTop ? "h" : "v")}
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <div
+                  className={isRowTop ? "drag-h" : "drag-v"}
+                  onPointerDown={(e) => resizeMain(e, isRowTop ? "v" : "h")}
+                />
+                <div className="pane-right">{preview}</div>
+              </>
+            )}
+
+            {layout === "grid-2x2" && (
+              <div className="w-100 h-100 d-flex flex-column overflow-hidden">
+                <div className="d-flex w-100" style={{ height: `${quadRowRatio}%`, minHeight: 0 }}>
+                  <div style={gridLeft}>{editor(0)}</div>
+                  <div className="drag-v" onPointerDown={(e) => resizeMain(e, "h")} />
+                  <div className="flex-grow-1 h-100" style={gridRight}>{editor(1)}</div>
+                </div>
+                <div className="drag-h" onPointerDown={(e) => resizeMain(e, "v")} />
+                <div className="d-flex flex-grow-1 w-100" style={{ minHeight: 0 }}>
+                  <div style={gridLeft}>{editor(2)}</div>
+                  <div className="drag-v" onPointerDown={(e) => resizeMain(e, "h")} />
+                  <div className="flex-grow-1 h-100" style={gridRight}>{preview}</div>
+                </div>
               </div>
             )}
-          </div>
+
+            {layout === "full-preview" && <div className="w-100 h-100">{preview}</div>}
+          </main>
         </div>
-      </nav>
-
-      <main ref={workRef} className={`workspace layout-${layout}`}>
-        {(layout === "stack-left" || isRowTop) && (
-          <>
-            <div
-              ref={stackRef}
-              className={isRowTop ? "stack-h" : "stack-v"}
-              style={isRowTop ? { height: `${splitRatio}%` } : { width: `${splitRatio}%` }}
-            >
-              {EDITORS.map((cfg, idx) => (
-                <div
-                  key={cfg.id}
-                  className={isRowTop ? "flex-pane-h" : "flex-pane"}
-                  style={{ flex: `${weights[idx]} 1 0%` }}
-                >
-                  {editor(idx)}
-                  {idx < 2 && (
-                    <div
-                      className={isRowTop ? "drag-v" : "drag-h"}
-                      onPointerDown={(e) => resizeBox(e, idx, isRowTop ? "h" : "v")}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-            <div
-              className={isRowTop ? "drag-h" : "drag-v"}
-              onPointerDown={(e) => resizeMain(e, isRowTop ? "v" : "h")}
-            />
-            <div className="pane-right">{preview}</div>
-          </>
-        )}
-
-        {layout === "grid-2x2" && (
-          <div className="w-100 h-100 d-flex flex-column overflow-hidden">
-            <div className="d-flex w-100" style={{ height: `${quadRowRatio}%`, minHeight: 0 }}>
-              <div style={gridLeft}>{editor(0)}</div>
-              <div className="drag-v" onPointerDown={(e) => resizeMain(e, "h")} />
-              <div className="flex-grow-1 h-100" style={gridRight}>{editor(1)}</div>
-            </div>
-            <div className="drag-h" onPointerDown={(e) => resizeMain(e, "v")} />
-            <div className="d-flex flex-grow-1 w-100" style={{ minHeight: 0 }}>
-              <div style={gridLeft}>{editor(2)}</div>
-              <div className="drag-v" onPointerDown={(e) => resizeMain(e, "h")} />
-              <div className="flex-grow-1 h-100" style={gridRight}>{preview}</div>
-            </div>
-          </div>
-        )}
-
-        {layout === "full-preview" && <div className="w-100 h-100">{preview}</div>}
-      </main>
+      )}
     </div>
   );
 }
