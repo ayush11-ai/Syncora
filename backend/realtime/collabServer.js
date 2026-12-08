@@ -102,6 +102,9 @@ async function attachCollabServer(httpServer) {
     }
 
     const awareness = new awarenessProtocol.Awareness(doc);
+    // Clear the server's own Y.Doc awareness state so it never appears as a phantom "Guest"
+    awareness.setLocalState(null);
+
     const room = {
       doc,
       awareness,
@@ -125,10 +128,14 @@ async function attachCollabServer(httpServer) {
     });
 
     awareness.on("update", ({ added, updated, removed }, origin) => {
-      const changed = added.concat(updated, removed);
+      const changed = added.concat(updated, removed).filter((id) => id !== doc.clientID);
+      if (changed.length === 0) return;
+
       if (origin && room.conns.has(origin)) {
         const controlled = room.conns.get(origin);
-        added.forEach((id) => controlled.add(id));
+        added.forEach((id) => {
+          if (id !== doc.clientID) controlled.add(id);
+        });
         removed.forEach((id) => controlled.delete(id));
       }
 
@@ -181,13 +188,15 @@ async function attachCollabServer(httpServer) {
     syncProtocol.writeSyncStep1(syncEncoder, room.doc);
     send(ws, encoding.toUint8Array(syncEncoder));
 
-    const states = room.awareness.getStates();
-    if (states.size > 0) {
+    const clientIds = Array.from(room.awareness.getStates().keys()).filter(
+      (id) => id !== room.doc.clientID
+    );
+    if (clientIds.length > 0) {
       const awarenessEncoder = encoding.createEncoder();
       encoding.writeVarUint(awarenessEncoder, MSG_AWARENESS);
       encoding.writeVarUint8Array(
         awarenessEncoder,
-        awarenessProtocol.encodeAwarenessUpdate(room.awareness, Array.from(states.keys()))
+        awarenessProtocol.encodeAwarenessUpdate(room.awareness, clientIds)
       );
       send(ws, encoding.toUint8Array(awarenessEncoder));
     }

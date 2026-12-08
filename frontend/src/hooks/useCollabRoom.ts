@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { API_BASE_URL as API_BASE, type Lang, type UserProfile } from "../utils/constants";
@@ -29,6 +29,12 @@ export function useCollabRoom(
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected">("disconnected");
   const [peers, setPeers] = useState<PeerUser[]>([]);
 
+  const onRemoteCodeChangeRef = useRef(onRemoteCodeChange);
+  onRemoteCodeChangeRef.current = onRemoteCodeChange;
+
+  const userRef = useRef(user);
+  userRef.current = user;
+
   useEffect(() => {
     if (!roomId || !token) return;
 
@@ -37,16 +43,19 @@ export function useCollabRoom(
       params: { token },
     });
 
-    const displayName = user?.email?.split("@")[0] || "Collaborator";
+    const initialEmail = userRef.current?.email;
+    const displayName = initialEmail?.split("@")[0] || "Collaborator";
     wsProvider.awareness.setLocalStateField("user", {
       name: displayName,
-      color: pickColor(user?.email || displayName),
+      color: pickColor(initialEmail || displayName),
     });
 
     const updatePeers = () => {
       const list: PeerUser[] = [];
       wsProvider.awareness.getStates().forEach((state, clientId) => {
-        if (state.user) list.push({ clientId, ...state.user });
+        if (state?.user && typeof state.user.name === "string") {
+          list.push({ clientId, name: state.user.name, color: state.user.color });
+        }
       });
       setPeers(list);
     };
@@ -55,6 +64,13 @@ export function useCollabRoom(
       setStatus(e.status);
     };
 
+    const handlePageUnload = () => {
+      wsProvider.awareness.setLocalState(null);
+    };
+
+    window.addEventListener("beforeunload", handlePageUnload);
+    window.addEventListener("pagehide", handlePageUnload);
+
     wsProvider.on("status", onStatus);
     wsProvider.awareness.on("change", updatePeers);
     updatePeers();
@@ -62,7 +78,7 @@ export function useCollabRoom(
     const langs: Lang[] = ["html", "css", "javascript"];
     const observers = langs.map((lang) => {
       const yText = ydoc.getText(lang);
-      const observer = () => onRemoteCodeChange(lang, yText.toString());
+      const observer = () => onRemoteCodeChangeRef.current(lang, yText.toString());
       yText.observe(observer);
       return { yText, observer };
     });
@@ -71,9 +87,12 @@ export function useCollabRoom(
     setProvider(wsProvider);
 
     return () => {
+      window.removeEventListener("beforeunload", handlePageUnload);
+      window.removeEventListener("pagehide", handlePageUnload);
       observers.forEach(({ yText, observer }) => yText.unobserve(observer));
       wsProvider.off("status", onStatus);
       wsProvider.awareness.off("change", updatePeers);
+      wsProvider.awareness.setLocalState(null);
       wsProvider.destroy();
       ydoc.destroy();
       setDoc(null);
@@ -81,7 +100,16 @@ export function useCollabRoom(
       setPeers([]);
       setStatus("disconnected");
     };
-  }, [roomId, token, user?.email]);
+  }, [roomId, token]);
+
+  useEffect(() => {
+    if (!provider || !user?.email) return;
+    const displayName = user.email.split("@")[0];
+    provider.awareness.setLocalStateField("user", {
+      name: displayName,
+      color: pickColor(user.email),
+    });
+  }, [provider, user?.email]);
 
   return { doc, provider, status, peers };
 }
