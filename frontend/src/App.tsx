@@ -5,6 +5,7 @@ import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
 import OnboardingScreen from "./components/OnboardingScreen";
 import EditorCard from "./components/EditorCard";
+import ErrorBoundary from "./components/ErrorBoundary";
 import ConsolePanel, { type ConsoleEntry, type ConsoleLevel } from "./components/ConsolePanel";
 import { CollaboratorsMenu } from "./components/CollaboratorsMenu";
 import { useCollabRoom } from "./hooks/useCollabRoom";
@@ -19,7 +20,12 @@ import {
   type UserProfile,
 } from "./utils/constants";
 import { exportAsHtml, exportAsZip } from "./utils/exportProject";
-import { getProject, updateProject, type PublicAccess } from "./utils/workspaceApi";
+import {
+  AUTH_EXPIRED_EVENT,
+  getProject,
+  updateProject,
+  type PublicAccess,
+} from "./utils/workspaceApi";
 
 type Weights = [number, number, number];
 type SaveStatus = "idle" | "saving" | "saved" | "error";
@@ -68,6 +74,20 @@ function getStoredUser(): UserProfile | null {
   } catch {
     localStorage.removeItem("syncora_user");
     return null;
+  }
+}
+
+function syncRoomUrl(roomId: string | null, mode: "push" | "replace" = "push") {
+  const url = new URL(window.location.href);
+  if (roomId) {
+    url.searchParams.set("room", roomId);
+  } else {
+    url.searchParams.delete("room");
+  }
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (next !== current) {
+    window.history[mode === "push" ? "pushState" : "replaceState"]({ room: roomId }, "", next);
   }
 }
 
@@ -135,7 +155,7 @@ function formatTime(): string {
   });
 }
 
-export default function App() {
+function SyncoraApp() {
   const [token, setToken] = useState(() => localStorage.getItem("syncora_token"));
   const [user, setUser] = useState<UserProfile | null>(getStoredUser);
   const [onboarded, setOnboarded] = useState(
@@ -158,6 +178,7 @@ export default function App() {
   const [runKey, setRunKey] = useState(0);
   const [layout, setLayout] = useState<LayoutMode>("stack-left");
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  const [dirty, setDirty] = useState(false);
   const [openMenu, setOpenMenu] = useState<NavMenu>(null);
 
   const [consoleLogs, setConsoleLogs] = useState<ConsoleEntry[]>([]);
@@ -210,6 +231,34 @@ export default function App() {
     }
   }, [token]);
 
+  useEffect(() => {
+    if (token && activeProjectId && !new URLSearchParams(window.location.search).get("room")) {
+      syncRoomUrl(activeProjectId, "replace");
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const onPopState = () => {
+      const nextRoom = new URLSearchParams(window.location.search).get("room");
+      runTransition(() => {
+        if (nextRoom) {
+          localStorage.setItem("syncora_active_project", nextRoom);
+          setProjectLoading(true);
+        } else {
+          localStorage.removeItem("syncora_active_project");
+          setProjectLoading(false);
+        }
+        setActiveProjectId(nextRoom);
+        setSaveStatus("idle");
+        setDirty(false);
+        setOpenMenu(null);
+        setConsoleLogs([]);
+      }, nextRoom ? "forward" : "backward");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [runTransition]);
+
   const onRemoteCode = useCallback((lang: Lang, value: string) => {
     setCode((prev) => (prev[lang] === value ? prev : { ...prev, [lang]: value }));
   }, []);
@@ -257,17 +306,47 @@ export default function App() {
     return () => meta.unobserve(syncMeta);
   }, [doc]);
 
-  const resetRoomState = useCallback(() => {
+  const resetRoomState = useCallback((historyMode: "push" | "replace" = "replace") => {
     localStorage.removeItem("syncora_active_project");
-    window.history.replaceState({}, "", window.location.pathname);
+    syncRoomUrl(null, historyMode);
     setActiveProjectId(null);
     setSaveStatus("idle");
+    setDirty(false);
     setOpenMenu(null);
     setConsoleLogs([]);
   }, []);
 
+  const clearAuthStorage = useCallback(() => {
+    localStorage.removeItem("syncora_token");
+    localStorage.removeItem("syncora_user");
+    setShowTour(false);
+    setToken(null);
+    setUser(null);
+    setCode(DEFAULT_CODE);
+    setSrcDoc(buildDocument(DEFAULT_CODE));
+  }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    const onAuthExpired = () => {
+      const sharedRoom = new URLSearchParams(window.location.search).get("room");
+      if (!sharedRoom) {
+        resetRoomState("replace");
+      } else {
+        localStorage.removeItem("syncora_active_project");
+        setSaveStatus("idle");
+        setDirty(false);
+        setOpenMenu(null);
+        setConsoleLogs([]);
+      }
+      clearAuthStorage();
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onAuthExpired);
+  }, [token, resetRoomState, clearAuthStorage]);
+
   const clearActiveRoom = () => {
-    runTransition(resetRoomState, "backward");
+    runTransition(() => resetRoomState("push"), "backward");
   };
 
   const handleAuth = (newToken: string, profile: UserProfile) => {
@@ -305,23 +384,19 @@ export default function App() {
   const handleOpenProject = (id: string) => {
     runTransition(() => {
       localStorage.setItem("syncora_active_project", id);
+      syncRoomUrl(id, "push");
       setProjectLoading(true);
       setActiveProjectId(id);
       setSaveStatus("idle");
+      setDirty(false);
       setConsoleLogs([]);
     }, "forward");
   };
 
   const handleSignOut = () => {
     runTransition(() => {
-      localStorage.removeItem("syncora_token");
-      localStorage.removeItem("syncora_user");
-      resetRoomState();
-      setShowTour(false);
-      setToken(null);
-      setUser(null);
-      setCode(DEFAULT_CODE);
-      setSrcDoc(buildDocument(DEFAULT_CODE));
+      resetRoomState("replace");
+      clearAuthStorage();
     }, "backward");
   };
 
@@ -382,10 +457,11 @@ export default function App() {
     setSrcDoc(buildDocument(DEFAULT_CODE));
     setRunKey((k) => k + 1);
     setSaveStatus("idle");
+    setDirty(true);
     setOpenMenu(null);
   };
 
-  const handleSave = async () => {
+  const handleSave = useCallback(async () => {
     if (!token || !activeProjectId || !isOwner || saveStatus === "saving") return;
     setSaveStatus("saving");
     try {
@@ -397,10 +473,11 @@ export default function App() {
         publicAccess,
       });
       setSaveStatus("saved");
+      setDirty(false);
     } catch {
       setSaveStatus("error");
     }
-  };
+  }, [token, activeProjectId, isOwner, saveStatus, projectTitle, code, layout, isPublic, publicAccess]);
 
   useEffect(() => {
     if (!token || !activeProjectId) {
@@ -426,9 +503,11 @@ export default function App() {
         setConsoleLogs([]);
         setSrcDoc(buildDocument(nextCode));
         setRunKey((k) => k + 1);
+        setSaveStatus("idle");
+        setDirty(false);
         if (workspace.layout && LAYOUTS.includes(workspace.layout)) setLayout(workspace.layout);
       })
-      .catch(() => active && resetRoomState())
+      .catch(() => active && resetRoomState("replace"))
       .finally(() => active && setProjectLoading(false));
 
     return () => {
@@ -436,16 +515,32 @@ export default function App() {
     };
   }, [token, activeProjectId, resetRoomState]);
 
+  const viewKey = showTour
+    ? "onboarding"
+    : !token && !onboarded && !activeProjectId
+      ? "onboarding"
+      : !token
+        ? "auth"
+        : !activeProjectId
+          ? "dashboard"
+          : "ide";
+
   useEffect(() => {
+    if (viewKey !== "ide") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      if (key === "enter") {
         e.preventDefault();
         run();
+      } else if (key === "s") {
+        e.preventDefault();
+        handleSave();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [run]);
+  }, [viewKey, run, handleSave]);
 
   useEffect(() => {
     if (!autoRun || !token || !activeProjectId) return;
@@ -542,16 +637,6 @@ export default function App() {
     setOpenMenu(null);
   };
 
-  const viewKey = showTour
-    ? "onboarding"
-    : !token && !onboarded && !activeProjectId
-      ? "onboarding"
-      : !token
-        ? "auth"
-        : !activeProjectId
-          ? "dashboard"
-          : "ide";
-
   const editor = (idx: number) => {
     const cfg = EDITORS[idx];
     return (
@@ -564,6 +649,7 @@ export default function App() {
         onChange={(v) => {
           setCode((prev) => ({ ...prev, [cfg.id]: v }));
           setSaveStatus("idle");
+          setDirty(true);
         }}
         onExpand={() => expandBox(idx)}
         onMinimize={() => minimizeBox(idx)}
@@ -677,12 +763,15 @@ export default function App() {
               {isOwner && (
                 <button
                   type="button"
-                  className="tool-btn ide-action-btn"
+                  className="tool-btn ide-action-btn ide-save-btn"
                   onClick={handleSave}
                   disabled={saveStatus === "saving"}
-                  title="Save workspace"
+                  title={`Save workspace (${IS_MAC ? "⌘" : "Ctrl"} + S)`}
                 >
-                  {SAVE_LABELS[saveStatus]}
+                  {dirty && saveStatus === "idle" && (
+                    <span className="save-dirty-dot" aria-hidden="true" />
+                  )}
+                  <span>{SAVE_LABELS[saveStatus]}</span>
                 </button>
               )}
 
@@ -748,6 +837,7 @@ export default function App() {
                               setLayout(opt.id);
                               setOpenMenu(null);
                               setSaveStatus("idle");
+                              setDirty(true);
                             }}
                           >
                             {opt.label}
@@ -799,6 +889,10 @@ export default function App() {
 
                     <div className="pop-section">
                       <div className="pop-title">Keyboard Shortcuts</div>
+                      <div className="ide-shortcut-row">
+                        <span>Save workspace</span>
+                        <kbd>{IS_MAC ? "⌘" : "Ctrl"} + S</kbd>
+                      </div>
                       <div className="ide-shortcut-row">
                         <span>Run preview</span>
                         <kbd>{IS_MAC ? "⌘" : "Ctrl"} + Enter</kbd>
@@ -912,5 +1006,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <SyncoraApp />
+    </ErrorBoundary>
   );
 }

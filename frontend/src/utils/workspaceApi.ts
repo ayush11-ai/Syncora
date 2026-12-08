@@ -2,6 +2,8 @@ import type { LayoutMode } from "./constants";
 
 const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
+export const AUTH_EXPIRED_EVENT = "syncora:auth-expired";
+
 export type PublicAccess = "edit" | "view";
 
 export interface ProjectSummary {
@@ -46,10 +48,17 @@ async function apiFetch<T>(
       Authorization: `Bearer ${token}`,
     },
   });
+
+  if (res.status === 401) {
+    window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    throw new Error("Session expired. Please sign in again.");
+  }
+
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.message || fallbackError);
   }
+
   return res.json();
 }
 
@@ -98,5 +107,10 @@ export async function updateProject(
 }
 
 export async function deleteProject(token: string, id: string): Promise<void> {
-  await apiFetch(`/api/workspace/${id}`, token, { method: "DELETE" }, "Failed to delete project");
+  await apiFetch(
+    `/api/workspace/${id}`,
+    token,
+    { method: "DELETE" },
+    "Failed to delete project"
+  );
 }

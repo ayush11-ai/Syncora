@@ -67,6 +67,9 @@ export default function Dashboard({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
+  const [deleteTarget, setDeleteTarget] = useState<ProjectSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
   const trimmedName = name.trim();
   const isNameValid = trimmedName.length > 0 && trimmedName.length <= 80;
 
@@ -104,10 +107,11 @@ export default function Dashboard({
   }, [modalOpen]);
 
   useEffect(() => {
-    if (!modalOpen && !menuId) return;
+    if (!modalOpen && !menuId && !deleteTarget) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         if (!creating) setModalOpen(false);
+        if (!deleting) setDeleteTarget(null);
         setMenuId(null);
       }
     };
@@ -122,7 +126,7 @@ export default function Dashboard({
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onPointerDown);
     };
-  }, [modalOpen, menuId, creating]);
+  }, [modalOpen, menuId, deleteTarget, creating, deleting]);
 
   const counts = useMemo(() => {
     const pub = projects.filter((p) => p.isPublic).length;
@@ -210,14 +214,19 @@ export default function Dashboard({
     }
   };
 
-  const handleDelete = async (project: ProjectSummary) => {
-    setMenuId(null);
-    if (!window.confirm(`Delete "${project.title}"? This action cannot be undone.`)) return;
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setError("");
     try {
-      await deleteProject(token, project._id);
-      setProjects((prev) => prev.filter((p) => p._id !== project._id));
+      await deleteProject(token, deleteTarget._id);
+      setProjects((prev) => prev.filter((p) => p._id !== deleteTarget._id));
+      setDeleteTarget(null);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to delete project");
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -460,7 +469,10 @@ export default function Dashboard({
                               type="button"
                               role="menuitem"
                               className="dash-dropdown-item danger"
-                              onClick={() => handleDelete(p)}
+                              onClick={() => {
+                                setMenuId(null);
+                                setDeleteTarget(p);
+                              }}
                             >
                               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                                 <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
@@ -617,6 +629,60 @@ export default function Dashboard({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div
+          className="modal-backdrop-custom"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-project-title"
+          onClick={() => !deleting && setDeleteTarget(null)}
+        >
+          <div
+            className="create-modal-card confirm-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="create-modal-head">
+              <h2 id="delete-project-title" className="create-modal-title">
+                Delete project
+              </h2>
+              <button
+                type="button"
+                className="mini-btn"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="confirm-modal-desc">
+              Are you sure you want to delete <strong>{deleteTarget.title}</strong>? This action cannot be undone.
+            </p>
+
+            <div className="create-modal-actions">
+              <button
+                type="button"
+                className="tool-btn modal-cancel-btn"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="dash-danger-btn"
+                onClick={confirmDelete}
+                disabled={deleting}
+              >
+                {deleting && <span className="btn-spinner is-light" aria-hidden="true" />}
+                {deleting ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@ const Workspace = require("../models/Workspace");
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 const PERSIST_DEBOUNCE_MS = 1500;
+const MAX_WS_PAYLOAD_BYTES = 512 * 1024;
 const rooms = new Map();
 
 function send(ws, payload) {
@@ -54,7 +55,10 @@ async function attachCollabServer(httpServer) {
     import("lib0/decoding"),
   ]);
 
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: MAX_WS_PAYLOAD_BYTES,
+  });
 
   async function persistRoom(roomId, doc) {
     try {
@@ -152,7 +156,7 @@ async function attachCollabServer(httpServer) {
     if (room.conns.size === 0) {
       clearTimeout(room.saveTimer);
       persistRoom(roomId, room.doc).finally(() => {
-        if (room.conns.size === 0) {
+        if (room.conns.size === 0 && rooms.get(roomId) === room) {
           room.awareness.destroy();
           room.doc.destroy();
           rooms.delete(roomId);
@@ -262,6 +266,34 @@ async function attachCollabServer(httpServer) {
       socket.destroy();
     }
   });
+
+  async function flushAndClose() {
+    clearInterval(heartbeat);
+
+    const flushTasks = [];
+    rooms.forEach((room, roomId) => {
+      clearTimeout(room.saveTimer);
+      room.conns.forEach((_, client) => {
+        if (client.readyState === WebSocket.OPEN) {
+          client.close(1001, "Server restarting");
+        }
+      });
+      room.conns.clear();
+      flushTasks.push(
+        persistRoom(roomId, room.doc).finally(() => {
+          room.awareness.destroy();
+          room.doc.destroy();
+        })
+      );
+    });
+
+    await Promise.allSettled(flushTasks);
+    rooms.clear();
+
+    await new Promise((resolve) => wss.close(() => resolve()));
+  }
+
+  return { flushAndClose };
 }
 
 module.exports = { attachCollabServer, syncRoomAccess };
