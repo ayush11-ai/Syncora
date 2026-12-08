@@ -611,6 +611,20 @@ body,
   flex-shrink: 0;
 }
 
+.ide-page .ide-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ide-page .save-dirty-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--light);
+  flex-shrink: 0;
+}
+
 .ide-page .ide-autorun-btn {
   display: inline-flex;
   align-items: center;
@@ -1533,6 +1547,19 @@ body,
   color: var(--light);
 }
 
+.dashboard-page .dash-cold-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .dashboard-page .dash-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -1848,7 +1875,7 @@ body,
   50% { opacity: 0.9; }
 }
 
-/* Create Project Modal & Confirmation Toast */
+/* Create Project Modal, Delete Modal & Confirmation Toast */
 .dashboard-page .create-toast {
   display: inline-flex;
   align-items: center;
@@ -1886,6 +1913,24 @@ body,
   flex-direction: column;
   gap: 20px;
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+}
+
+.dashboard-page .confirm-modal-card {
+  max-width: 416px;
+  gap: 16px;
+}
+
+.dashboard-page .confirm-modal-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.dashboard-page .confirm-modal-desc strong {
+  color: var(--light);
+  font-weight: 600;
 }
 
 .dashboard-page .create-modal-head {
@@ -2072,6 +2117,34 @@ body,
   font-size: 13px;
 }
 
+.dashboard-page .dash-danger-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+
+.dashboard-page .dash-danger-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.dashboard-page .dash-danger-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .dashboard-page .btn-spinner {
   width: 12px;
   height: 12px;
@@ -2079,6 +2152,16 @@ body,
   border-top-color: var(--dark);
   border-radius: 50%;
   animation: modal-spin 0.65s linear infinite;
+}
+
+.dashboard-page .btn-spinner.is-light {
+  border-color: rgba(252, 165, 165, 0.25);
+  border-top-color: #fca5a5;
+}
+
+.dashboard-page .btn-spinner.is-muted {
+  border-color: rgba(161, 161, 170, 0.25);
+  border-top-color: var(--light);
 }
 
 @keyframes modal-spin {
@@ -3081,24 +3164,6 @@ html[data-transition="backward"]::view-transition-new(root) {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .page-stage,
-  .page-stage.is-entering,
-  .dashboard-page .modal-backdrop-custom,
-  .dashboard-page .create-modal-card,
-  .dashboard-page .project-card,
-  .ide-page .workspace,
-  .ide-page .ide-loading-bar::after,
-  .ob-slide,
-  .ob-dot,
-  ::view-transition-group(root),
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
 /* Error Boundary Fallback */
 .error-boundary-page {
   min-height: 100vh;
@@ -3175,68 +3240,20 @@ html[data-transition="backward"]::view-transition-new(root) {
   font-size: 13px;
 }
 
-/* Unsaved Indicator & Delete Confirmation Modal */
-.ide-page .ide-save-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.ide-page .save-dirty-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--light);
-  flex-shrink: 0;
-}
-
-.dashboard-page .confirm-modal-card {
-  max-width: 416px;
-  gap: 16px;
-}
-
-.dashboard-page .confirm-modal-desc {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: var(--muted);
-  word-break: break-word;
-}
-
-.dashboard-page .confirm-modal-desc strong {
-  color: var(--light);
-  font-weight: 600;
-}
-
-.dashboard-page .dash-danger-btn {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 7px;
-  border: 1px solid rgba(248, 113, 113, 0.35);
-  background: rgba(239, 68, 68, 0.14);
-  color: #fca5a5;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
-}
-
-.dashboard-page .dash-danger-btn:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.24);
-  border-color: rgba(248, 113, 113, 0.55);
-  color: #fecaca;
-}
-
-.dashboard-page .dash-danger-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.dashboard-page .btn-spinner.is-light {
-  border-color: rgba(252, 165, 165, 0.25);
-  border-top-color: #fca5a5;
+@media (prefers-reduced-motion: reduce) {
+  .page-stage,
+  .page-stage.is-entering,
+  .dashboard-page .modal-backdrop-custom,
+  .dashboard-page .create-modal-card,
+  .dashboard-page .project-card,
+  .ide-page .workspace,
+  .ide-page .ide-loading-bar::after,
+  .ob-slide,
+  .ob-dot,
+  ::view-transition-group(root),
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+    transition: none !important;
+  }
 }

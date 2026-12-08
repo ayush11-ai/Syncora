@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSlowLoad } from "../hooks/useSlowLoad";
 import type { UserProfile } from "../utils/constants";
 import { PROJECT_TEMPLATES, type TemplateId } from "../utils/templates";
 import {
@@ -50,6 +51,7 @@ export default function Dashboard({
 }: DashboardProps) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const slowLoad = useSlowLoad(loading);
   const [error, setError] = useState("");
   const [toast, setToast] = useState(false);
 
@@ -346,15 +348,23 @@ export default function Dashboard({
         )}
 
         {loading ? (
-          <div className="dash-grid" aria-busy="true" aria-label="Loading projects">
-            {[0, 1, 2].map((n) => (
-              <div key={n} className="project-card dash-skeleton">
-                <div className="skel-line skel-title" />
-                <div className="skel-line skel-meta" />
-                <div className="skel-line skel-footer" />
+          <>
+            {slowLoad && (
+              <div className="dash-cold-start" role="status">
+                <span className="btn-spinner is-muted" aria-hidden="true" />
+                <span>Waking up server — initial startup typically takes 20–40 seconds...</span>
               </div>
-            ))}
-          </div>
+            )}
+            <div className="dash-grid" aria-busy="true" aria-label="Loading projects">
+              {[0, 1, 2].map((n) => (
+                <div key={n} className="project-card dash-skeleton">
+                  <div className="skel-line skel-title" />
+                  <div className="skel-line skel-meta" />
+                  <div className="skel-line skel-footer" />
+                </div>
+              ))}
+            </div>
+          </>
         ) : projects.length === 0 ? (
           <section className="dash-empty-state">
             <div className="dash-empty-icon" aria-hidden="true">
