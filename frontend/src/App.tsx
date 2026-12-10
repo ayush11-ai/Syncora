@@ -263,7 +263,7 @@ function SyncoraApp() {
     setCode((prev) => (prev[lang] === value ? prev : { ...prev, [lang]: value }));
   }, []);
 
-  const { doc, provider, status } = useCollabRoom(activeProjectId, token, user, onRemoteCode);
+  const { doc, provider, status, synced } = useCollabRoom(activeProjectId, token, user, onRemoteCode);
   const peers = usePeerPresence(provider?.awareness, user?.email?.split("@")[0]);
 
   useEffect(() => {
@@ -645,6 +645,7 @@ function SyncoraApp() {
         value={code[cfg.id]}
         yText={doc?.getText(cfg.id)}
         awareness={provider?.awareness}
+        synced={synced}
         readOnly={isReadOnly}
         onChange={(v) => {
           setCode((prev) => ({ ...prev, [cfg.id]: v }));

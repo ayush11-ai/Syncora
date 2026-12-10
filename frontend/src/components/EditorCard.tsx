@@ -42,6 +42,7 @@ interface EditorCardProps {
   onChange: (value: string) => void;
   yText?: Y.Text;
   awareness?: Awareness;
+  synced?: boolean;
   readOnly?: boolean;
   onExpand?: () => void;
   onMinimize?: () => void;
@@ -53,6 +54,7 @@ export default function EditorCard({
   onChange,
   yText,
   awareness,
+  synced = false,
   readOnly = false,
   onExpand,
   onMinimize,
@@ -67,7 +69,7 @@ export default function EditorCard({
   );
 
   useEffect(() => {
-    if (!editor || !yText || !awareness) return;
+    if (!editor || !yText || !awareness || !synced) return;
     const model = editor.getModel();
     if (!model) return;
 
@@ -97,7 +99,7 @@ export default function EditorCard({
       eolListener.dispose();
       binding.destroy();
     };
-  }, [editor, yText, awareness]);
+  }, [editor, yText, awareness, synced]);
 
   return (
     <section className="box">

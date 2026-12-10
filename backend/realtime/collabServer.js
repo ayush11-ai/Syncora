@@ -6,10 +6,33 @@ const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
 const PERSIST_DEBOUNCE_MS = 1500;
 const MAX_WS_PAYLOAD_BYTES = 512 * 1024;
+const TEXT_KEYS = ["html", "css", "javascript"];
+const NORMALIZE_ORIGIN = Symbol("lf-normalize");
 const rooms = new Map();
 
 function normalizeLf(str) {
   return typeof str === "string" ? str.replace(/\r\n?/g, "\n") : "";
+}
+
+function stripCrInDoc(doc) {
+  const dirty = TEXT_KEYS.filter((key) => doc.getText(key).toString().includes("\r"));
+  if (dirty.length === 0) return false;
+
+  doc.transact(() => {
+    for (const key of dirty) {
+      const yText = doc.getText(key);
+      const text = yText.toString();
+      for (let i = text.length - 1; i >= 0; i--) {
+        if (text.charCodeAt(i) !== 13) continue;
+        yText.delete(i, 1);
+        if (text.charCodeAt(i + 1) !== 10) {
+          yText.insert(i, "\n");
+        }
+      }
+    }
+  }, NORMALIZE_ORIGIN);
+
+  return true;
 }
 
 function send(ws, payload) {
@@ -91,19 +114,7 @@ async function attachCollabServer(httpServer) {
 
     if (savedState && savedState.length > 0) {
       Y.applyUpdate(doc, savedState);
-      let hadCr = false;
-      doc.transact(() => {
-        ["html", "css", "javascript"].forEach((lang) => {
-          const yText = doc.getText(lang);
-          const text = yText.toString();
-          if (text.includes("\r")) {
-            hadCr = true;
-            yText.delete(0, yText.length);
-            yText.insert(0, normalizeLf(text));
-          }
-        });
-      });
-      if (hadCr) persistRoom(roomId, doc);
+      if (stripCrInDoc(doc)) persistRoom(roomId, doc);
     } else {
       doc.transact(() => {
         if (workspace.html) doc.getText("html").insert(0, normalizeLf(workspace.html));
@@ -143,6 +154,10 @@ async function attachCollabServer(httpServer) {
       });
 
       schedulePersist(roomId, room);
+
+      if (origin !== NORMALIZE_ORIGIN) {
+        stripCrInDoc(doc);
+      }
     });
 
     awareness.on("update", ({ added, updated, removed }, origin) => {
@@ -165,7 +180,9 @@ async function attachCollabServer(httpServer) {
       );
       const message = encoding.toUint8Array(encoder);
 
-      room.conns.forEach((_, client) => send(client, message));
+      room.conns.forEach((_, client) => {
+        if (client !== origin) send(client, message);
+      });
     });
 
     rooms.set(roomId, room);

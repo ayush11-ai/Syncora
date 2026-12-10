@@ -14,6 +14,7 @@ export function useCollabRoom(
   const [doc, setDoc] = useState<Y.Doc | null>(null);
   const [provider, setProvider] = useState<WebsocketProvider | null>(null);
   const [status, setStatus] = useState<"connecting" | "connected" | "disconnected">("disconnected");
+  const [synced, setSynced] = useState(false);
 
   const onRemoteCodeChangeRef = useRef(onRemoteCodeChange);
   onRemoteCodeChangeRef.current = onRemoteCodeChange;
@@ -29,7 +30,9 @@ export function useCollabRoom(
     const onStatus = (e: { status: "connecting" | "connected" | "disconnected" }) => {
       setStatus(e.status);
     };
-
+    const onSync = (isSynced: boolean) => {
+      setSynced(isSynced);
+    };
     const handlePageUnload = () => {
       wsProvider.awareness.setLocalState(null);
     };
@@ -37,6 +40,7 @@ export function useCollabRoom(
     window.addEventListener("beforeunload", handlePageUnload);
     window.addEventListener("pagehide", handlePageUnload);
     wsProvider.on("status", onStatus);
+    wsProvider.on("sync", onSync);
 
     const langs: Lang[] = ["html", "css", "javascript"];
     const observers = langs.map((lang) => {
@@ -54,14 +58,16 @@ export function useCollabRoom(
       window.removeEventListener("pagehide", handlePageUnload);
       observers.forEach(({ yText, observer }) => yText.unobserve(observer));
       wsProvider.off("status", onStatus);
+      wsProvider.off("sync", onSync);
       wsProvider.awareness.setLocalState(null);
       wsProvider.destroy();
       ydoc.destroy();
       setDoc(null);
       setProvider(null);
+      setSynced(false);
       setStatus("disconnected");
     };
   }, [roomId, token]);
 
-  return { doc, provider, status };
+  return { doc, provider, status, synced };
 }
