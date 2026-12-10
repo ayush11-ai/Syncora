@@ -69,6 +69,16 @@ export default function EditorCard({
   );
 
   useEffect(() => {
+    if (!editor) return;
+    editor.updateOptions({ readOnly, domReadOnly: readOnly });
+    const textarea = editor.getDomNode()?.querySelector("textarea");
+    if (textarea) {
+      textarea.readOnly = readOnly;
+      textarea.setAttribute("inputmode", readOnly ? "none" : "text");
+    }
+  }, [editor, readOnly]);
+
+  useEffect(() => {
     if (!editor || !yText || !synced) return;
     const model = editor.getModel();
     if (!model) return;
@@ -82,8 +92,21 @@ export default function EditorCard({
 
     forceLf();
 
+    if (readOnly) {
+      const syncFromY = () => {
+        const next = yText.toString().replace(/\r\n?/g, "\n");
+        if (model.getValue() !== next) {
+          model.setValue(next);
+          forceLf();
+        }
+      };
+      syncFromY();
+      yText.observe(syncFromY);
+      return () => yText.unobserve(syncFromY);
+    }
+
     const currentY = yText.toString();
-    if (!readOnly && currentY.includes("\r") && yText.doc) {
+    if (currentY.includes("\r") && yText.doc) {
       yText.doc.transact(() => {
         for (let i = currentY.length - 1; i >= 0; i--) {
           if (currentY.charCodeAt(i) !== 13) continue;
@@ -95,12 +118,7 @@ export default function EditorCard({
       });
     }
 
-    const binding = new MonacoBinding(
-      yText,
-      model,
-      new Set([editor]),
-      readOnly ? undefined : awareness
-    );
+    const binding = new MonacoBinding(yText, model, new Set([editor]), awareness);
     forceLf();
 
     const eolListener = model.onDidChangeOptions(forceLf);
