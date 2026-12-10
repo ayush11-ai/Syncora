@@ -3257,3 +3257,15 @@ html[data-transition="backward"]::view-transition-new(root) {
     transition: none !important;
   }
 }
+.mobile-readonly-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  background: #18181b;
+  border-bottom: 1px solid #27272a;
+  color: #fbbf24;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}

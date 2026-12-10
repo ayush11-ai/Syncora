@@ -69,7 +69,7 @@ export default function EditorCard({
   );
 
   useEffect(() => {
-    if (!editor || !yText || !awareness || !synced) return;
+    if (!editor || !yText || !synced) return;
     const model = editor.getModel();
     if (!model) return;
 
@@ -83,14 +83,24 @@ export default function EditorCard({
     forceLf();
 
     const currentY = yText.toString();
-    if (currentY.includes("\r") && yText.doc) {
+    if (!readOnly && currentY.includes("\r") && yText.doc) {
       yText.doc.transact(() => {
-        yText.delete(0, yText.length);
-        yText.insert(0, currentY.replace(/\r\n?/g, "\n"));
+        for (let i = currentY.length - 1; i >= 0; i--) {
+          if (currentY.charCodeAt(i) !== 13) continue;
+          yText.delete(i, 1);
+          if (currentY.charCodeAt(i + 1) !== 10) {
+            yText.insert(i, "\n");
+          }
+        }
       });
     }
 
-    const binding = new MonacoBinding(yText, model, new Set([editor]), awareness);
+    const binding = new MonacoBinding(
+      yText,
+      model,
+      new Set([editor]),
+      readOnly ? undefined : awareness
+    );
     forceLf();
 
     const eolListener = model.onDidChangeOptions(forceLf);
@@ -99,7 +109,7 @@ export default function EditorCard({
       eolListener.dispose();
       binding.destroy();
     };
-  }, [editor, yText, awareness, synced]);
+  }, [editor, yText, awareness, synced, readOnly]);
 
   return (
     <section className="box">

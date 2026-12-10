@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import "./App.css";
+import { useIsMobile } from "./hooks/useIsMobile";
 import AuthScreen from "./components/AuthScreen";
 import Dashboard from "./components/Dashboard";
 import OnboardingScreen from "./components/OnboardingScreen";
@@ -198,7 +199,8 @@ function SyncoraApp() {
   const nextLogId = useRef(1);
   const transitionIdRef = useRef(0);
 
-  const isReadOnly = !isOwner && publicAccess === "view";
+  const isMobile = useIsMobile();
+  const isReadOnly = (!isOwner && publicAccess === "view") || isMobile;
 
   const runTransition = useCallback((action: () => void, dir: TransitionDir = "forward") => {
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -953,6 +955,12 @@ function SyncoraApp() {
 
             {projectLoading && <div className="ide-loading-bar" aria-hidden="true" />}
           </nav>
+
+          {isMobile && (
+            <div className="mobile-readonly-banner" role="status">
+              Read-only mode on mobile — open on a desktop browser to edit and collaborate.
+            </div>
+          )}
 
           <main ref={workRef} className={`workspace layout-${layout} ${projectLoading ? "is-loading" : ""}`}>
             {(layout === "stack-left" || isRowTop) && (
