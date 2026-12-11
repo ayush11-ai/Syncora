@@ -44,6 +44,7 @@ interface EditorCardProps {
   awareness?: Awareness;
   synced?: boolean;
   readOnly?: boolean;
+  isMobile?: boolean;
   onExpand?: () => void;
   onMinimize?: () => void;
 }
@@ -56,6 +57,7 @@ export default function EditorCard({
   awareness,
   synced = false,
   readOnly = false,
+  isMobile = false,
   onExpand,
   onMinimize,
 }: EditorCardProps) {
@@ -69,17 +71,21 @@ export default function EditorCard({
   );
 
   useEffect(() => {
-    if (!editor) return;
+    if (isMobile) setEditor(null);
+  }, [isMobile]);
+
+  useEffect(() => {
+    if (isMobile || !editor) return;
     editor.updateOptions({ readOnly, domReadOnly: readOnly });
     const textarea = editor.getDomNode()?.querySelector("textarea");
     if (textarea) {
       textarea.readOnly = readOnly;
       textarea.setAttribute("inputmode", readOnly ? "none" : "text");
     }
-  }, [editor, readOnly]);
+  }, [isMobile, editor, readOnly]);
 
   useEffect(() => {
-    if (!editor || !yText || !synced) return;
+    if (isMobile || !editor || !yText || !synced) return;
     const model = editor.getModel();
     if (!model) return;
 
@@ -127,7 +133,7 @@ export default function EditorCard({
       eolListener.dispose();
       binding.destroy();
     };
-  }, [editor, yText, awareness, synced, readOnly]);
+  }, [isMobile, editor, yText, awareness, synced, readOnly]);
 
   return (
     <section className="box">
@@ -168,22 +174,28 @@ export default function EditorCard({
         )}
       </header>
       <div className="box-body">
-        <Editor
-          language={id}
-          value={yText ? undefined : value}
-          theme="syncora-dark"
-          beforeMount={(monaco) => {
-            monacoRef.current = monaco;
-            defineTheme(monaco);
-          }}
-          onMount={(ed, monaco) => {
-            monacoRef.current = monaco;
-            ed.getModel()?.setEOL(monaco.editor.EndOfLineSequence.LF);
-            setEditor(ed);
-          }}
-          onChange={yText ? undefined : (v) => onChange(v ?? "")}
-          options={options}
-        />
+        {isMobile ? (
+          <pre className="mobile-code-viewer" aria-label={`${file} (read-only)`}>
+            <code>{value}</code>
+          </pre>
+        ) : (
+          <Editor
+            language={id}
+            value={yText ? undefined : value}
+            theme="syncora-dark"
+            beforeMount={(monaco) => {
+              monacoRef.current = monaco;
+              defineTheme(monaco);
+            }}
+            onMount={(ed, monaco) => {
+              monacoRef.current = monaco;
+              ed.getModel()?.setEOL(monaco.editor.EndOfLineSequence.LF);
+              setEditor(ed);
+            }}
+            onChange={yText || readOnly ? undefined : (v) => onChange(v ?? "")}
+            options={options}
+          />
+        )}
       </div>
     </section>
   );

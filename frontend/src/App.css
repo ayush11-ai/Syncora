@@ -3269,3 +3269,19 @@ html[data-transition="backward"]::view-transition-new(root) {
   line-height: 1.4;
   text-align: center;
 }
+
+.mobile-code-viewer {
+  margin: 0;
+  padding: 12px 14px;
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+  background: #09090b;
+  color: #e4e4e7;
+  font-family: "JetBrains Mono", "Fira Code", monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-overflow-scrolling: touch;
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const COARSE_POINTER_QUERY = "(pointer: coarse)";
+const MOBILE_MEDIA_QUERY = "(pointer: coarse), (hover: none) and (any-pointer: coarse)";
 const MOBILE_UA_RE = /Android|iPhone|iPad|iPod|Mobile/i;
 
 type NavigatorWithUAData = Navigator & {
@@ -10,14 +10,14 @@ type NavigatorWithUAData = Navigator & {
 function checkIsMobile(): boolean {
   if (typeof window === "undefined") return false;
   const nav = navigator as NavigatorWithUAData;
-  const isSmallTouchScreen =
-    nav.maxTouchPoints > 0 && Math.min(window.screen.width, window.screen.height) <= 600;
+  const isPhoneSizedTouch =
+    nav.maxTouchPoints > 0 && Math.max(window.screen.width, window.screen.height) <= 1024;
 
   return (
-    window.matchMedia(COARSE_POINTER_QUERY).matches ||
+    window.matchMedia(MOBILE_MEDIA_QUERY).matches ||
     nav.userAgentData?.mobile === true ||
     MOBILE_UA_RE.test(nav.userAgent) ||
-    isSmallTouchScreen
+    isPhoneSizedTouch
   );
 }
 
@@ -25,7 +25,7 @@ export function useIsMobile(): boolean {
   const [isMobile, setIsMobile] = useState(checkIsMobile);
 
   useEffect(() => {
-    const mql = window.matchMedia(COARSE_POINTER_QUERY);
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
     const onChange = () => setIsMobile(checkIsMobile());
 
     mql.addEventListener("change", onChange);

@@ -649,6 +649,7 @@ function SyncoraApp() {
         awareness={provider?.awareness}
         synced={synced}
         readOnly={isReadOnly}
+        isMobile={isMobile}
         onChange={(v) => {
           setCode((prev) => ({ ...prev, [cfg.id]: v }));
           setSaveStatus("idle");
@@ -754,14 +755,16 @@ function SyncoraApp() {
             </div>
 
             <div className="ide-nav-right">
-              <button
-                type="button"
-                className="tool-btn ide-action-btn"
-                onClick={handleCopyLink}
-                title="Copy shareable room link"
-              >
-                {copied ? "Copied ✓" : "Share"}
-              </button>
+              {isOwner && (
+                <button
+                  type="button"
+                  className="tool-btn ide-action-btn"
+                  onClick={handleCopyLink}
+                  title="Copy shareable room link"
+                >
+                  {copied ? "Copied ✓" : "Share"}
+                </button>
+              )}
 
               {isOwner && (
                 <button
