@@ -31,7 +31,7 @@ export function useCollabRoom(
       setStatus(e.status);
     };
     const onSync = (isSynced: boolean) => {
-      setSynced(isSynced);
+      if (isSynced) setSynced(true);
     };
     const handlePageUnload = () => {
       wsProvider.awareness.setLocalState(null);

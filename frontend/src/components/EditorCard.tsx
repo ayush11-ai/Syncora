@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import Editor, { type BeforeMount, type OnMount } from "@monaco-editor/react";
+import Editor, { type BeforeMount, type Monaco, type OnMount } from "@monaco-editor/react";
 import type * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
-import { MonacoBinding } from "y-monaco";
 import type { EditorConfig } from "../utils/constants";
-
-type MonacoInstance = Parameters<BeforeMount>[0];
+import { MonacoYjsBinding } from "../utils/monacoYjsBinding";
 
 const defineTheme: BeforeMount = (monaco) => {
   monaco.editor.defineTheme("syncora-dark", {
@@ -63,11 +61,17 @@ export default function EditorCard({
 }: EditorCardProps) {
   const { id, label, file } = config;
   const [editor, setEditor] = useState<Parameters<OnMount>[0] | null>(null);
-  const monacoRef = useRef<MonacoInstance | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+
+  const effectiveReadOnly = readOnly || (Boolean(yText) && !synced);
 
   const options = useMemo(
-    () => ({ ...EDITOR_OPTIONS, readOnly, domReadOnly: readOnly }),
-    [readOnly]
+    () => ({
+      ...EDITOR_OPTIONS,
+      readOnly: effectiveReadOnly,
+      domReadOnly: effectiveReadOnly,
+    }),
+    [effectiveReadOnly]
   );
 
   useEffect(() => {
@@ -76,34 +80,32 @@ export default function EditorCard({
 
   useEffect(() => {
     if (isMobile || !editor) return;
-    editor.updateOptions({ readOnly, domReadOnly: readOnly });
+    editor.updateOptions({
+      readOnly: effectiveReadOnly,
+      domReadOnly: effectiveReadOnly,
+    });
     const textarea = editor.getDomNode()?.querySelector("textarea");
     if (textarea) {
-      textarea.readOnly = readOnly;
-      textarea.setAttribute("inputmode", readOnly ? "none" : "text");
+      textarea.readOnly = effectiveReadOnly;
+      textarea.setAttribute("inputmode", effectiveReadOnly ? "none" : "text");
     }
-  }, [isMobile, editor, readOnly]);
+  }, [isMobile, editor, effectiveReadOnly]);
 
   useEffect(() => {
-    if (isMobile || !editor || !yText || !synced) return;
+    if (isMobile || !editor || !yText || !synced || !monacoRef.current) return;
     const model = editor.getModel();
     if (!model) return;
 
-    const lf = monacoRef.current?.editor.EndOfLineSequence.LF ?? 0;
-    const forceLf = () => {
-      if (model.getEOL() !== "\n") {
-        model.setEOL(lf);
-      }
-    };
-
-    forceLf();
+    const monaco = monacoRef.current;
 
     if (readOnly) {
       const syncFromY = () => {
         const next = yText.toString().replace(/\r\n?/g, "\n");
         if (model.getValue() !== next) {
           model.setValue(next);
-          forceLf();
+        }
+        if (model.getEOL() !== "\n") {
+          model.setEOL(monaco.editor.EndOfLineSequence.LF);
         }
       };
       syncFromY();
@@ -111,28 +113,8 @@ export default function EditorCard({
       return () => yText.unobserve(syncFromY);
     }
 
-    const currentY = yText.toString();
-    if (currentY.includes("\r") && yText.doc) {
-      yText.doc.transact(() => {
-        for (let i = currentY.length - 1; i >= 0; i--) {
-          if (currentY.charCodeAt(i) !== 13) continue;
-          yText.delete(i, 1);
-          if (currentY.charCodeAt(i + 1) !== 10) {
-            yText.insert(i, "\n");
-          }
-        }
-      });
-    }
-
-    const binding = new MonacoBinding(yText, model, new Set([editor]), awareness);
-    forceLf();
-
-    const eolListener = model.onDidChangeOptions(forceLf);
-
-    return () => {
-      eolListener.dispose();
-      binding.destroy();
-    };
+    const binding = new MonacoYjsBinding(yText, model, editor, monaco, awareness);
+    return () => binding.destroy();
   }, [isMobile, editor, yText, awareness, synced, readOnly]);
 
   return (
@@ -192,7 +174,7 @@ export default function EditorCard({
               ed.getModel()?.setEOL(monaco.editor.EndOfLineSequence.LF);
               setEditor(ed);
             }}
-            onChange={yText || readOnly ? undefined : (v) => onChange(v ?? "")}
+            onChange={yText || effectiveReadOnly ? undefined : (v) => onChange(v ?? "")}
             options={options}
           />
         )}

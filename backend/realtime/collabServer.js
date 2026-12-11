@@ -154,10 +154,6 @@ async function attachCollabServer(httpServer) {
       });
 
       schedulePersist(roomId, room);
-
-      if (origin !== NORMALIZE_ORIGIN) {
-        stripCrInDoc(doc);
-      }
     });
 
     awareness.on("update", ({ added, updated, removed }, origin) => {
